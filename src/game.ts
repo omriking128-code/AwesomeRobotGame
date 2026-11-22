@@ -211,6 +211,128 @@ function weaponDamage(part: CatalogPart, armor: number, bonus: number, rng: () =
   return { damage: roll(power, armor, rng), notes }
 }
 
+export type BattleState = {
+  playerHp: number
+  enemyHp: number
+  enemyArmor: number
+  enemySpeed: number
+  hitsTaken: number
+  firedUids: string[]
+  nextId: number
+}
+
+export const ENEMY_MOVES: Record<Exclude<RobotKind, 'player'>, string> = {
+  rat: 'Gnaw',
+  bruiser: 'Slam',
+  warden: 'Shield Bash',
+  reaper: 'Scythe Swipe',
+  knight: 'Lance Charge',
+  prime: 'Overclock',
+}
+
+export function startBattle(player: Fighter, enemy: Fighter): BattleState {
+  return {
+    playerHp: player.hp,
+    enemyHp: enemy.hp,
+    enemyArmor: enemy.armor,
+    enemySpeed: enemy.speed,
+    hitsTaken: 0,
+    firedUids: [],
+    nextId: 1,
+  }
+}
+
+function playerStrike(
+  state: BattleState,
+  player: Fighter,
+  enemy: Fighter,
+  weapon: { uid: string; part: CatalogPart } | null,
+  powerBonus: number,
+  rng: () => number,
+): Action {
+  const style = weapon?.part.style ?? 'impact'
+  const name = weapon?.part.name ?? 'frame'
+  const chance = hitChance(player, { ...enemy, speed: state.enemySpeed, armor: state.enemyArmor }, style, state.enemySpeed)
+  const id = state.nextId
+  state.nextId += 1
+  if (rng() >= chance || !weapon) {
+    return {
+      id,
+      attacker: 'player',
+      kind: 'dodge',
+      damage: 0,
+      playerHp: state.playerHp,
+      enemyHp: state.enemyHp,
+      weaponId: weapon?.part.id,
+      weaponUid: weapon?.uid,
+      style: style ?? undefined,
+      line: `${enemy.name} dodges ${name}.`,
+    }
+  }
+  const strike = weaponDamage(weapon.part, state.enemyArmor, powerBonus, rng)
+  state.enemyHp = Math.max(0, state.enemyHp - strike.damage)
+  if (weapon.part.style === 'shred') state.enemyArmor = Math.max(0, state.enemyArmor - 2)
+  if (weapon.part.style === 'shock') state.enemySpeed = Math.max(0, state.enemySpeed - 2)
+  state.firedUids.push(weapon.uid)
+  const extra = strike.notes.length ? ` (${strike.notes.join(', ')})` : ''
+  const down = state.enemyHp === 0 ? ` ${enemy.name} is down.` : ''
+  return {
+    id,
+    attacker: 'player',
+    kind: 'hit',
+    damage: strike.damage,
+    playerHp: state.playerHp,
+    enemyHp: state.enemyHp,
+    weaponId: weapon.part.id,
+    weaponUid: weapon.uid,
+    style: weapon.part.style ?? undefined,
+    line: `${name} hits ${enemy.name} for ${strike.damage}${extra}.${down}`,
+  }
+}
+
+function enemyStrike(state: BattleState, player: Fighter, enemy: Fighter, rng: () => number): Action {
+  const id = state.nextId
+  state.nextId += 1
+  const chance = hitChance(enemy, player, 'impact', player.speed)
+  if (rng() >= chance) {
+    return { id, attacker: 'enemy', kind: 'dodge', damage: 0, playerHp: state.playerHp, enemyHp: state.enemyHp, line: `${player.name} dodges ${enemy.name}.` }
+  }
+  const damage = roll(enemy.power, player.armor, rng)
+  state.playerHp = Math.max(0, state.playerHp - damage)
+  state.hitsTaken += 1
+  const down = state.playerHp === 0 ? ` ${player.name} is down.` : ''
+  return { id, attacker: 'enemy', kind: 'hit', damage, playerHp: state.playerHp, enemyHp: state.enemyHp, line: `${enemy.name} hits ${player.name} for ${damage}.${down}` }
+}
+
+export function playRound(
+  previous: BattleState,
+  player: Fighter,
+  enemy: Fighter,
+  weapon: { uid: string; part: CatalogPart } | null,
+  powerBonus: number,
+  rng: () => number,
+): { state: BattleState; actions: Action[] } {
+  const state = { ...previous, firedUids: [...previous.firedUids] }
+  const actions: Action[] = []
+  const playerFirst = player.speed >= state.enemySpeed
+  const order: ('player' | 'enemy')[] = playerFirst ? ['player', 'enemy'] : ['enemy', 'player']
+  for (const side of order) {
+    if (state.playerHp <= 0 || state.enemyHp <= 0) break
+    actions.push(side === 'player' ? playerStrike(state, player, enemy, weapon, powerBonus, rng) : enemyStrike(state, player, enemy, rng))
+  }
+  return { state, actions }
+}
+
+export function autoWeapon(
+  state: BattleState,
+  player: Fighter,
+  weapons: { uid: string; part: CatalogPart }[],
+  rng: () => number,
+): { uid: string; part: CatalogPart } | null {
+  if (!weapons.length) return null
+  return chooseWeapon(weapons, player, { hp: state.enemyHp, armor: state.enemyArmor, speed: state.enemySpeed }, rng)
+}
+
 export function resolveFight(
   player: Fighter,
   enemy: Fighter,
@@ -218,90 +340,18 @@ export function resolveFight(
   powerBonus: number,
   rng: () => number,
 ): FightResult {
-  let playerHp = player.hp
-  let enemyHp = enemy.hp
-  let enemyArmor = enemy.armor
-  let enemySpeed = enemy.speed
+  const state = startBattle(player, enemy)
   const actions: Action[] = []
-  const firedUids: string[] = []
-  let hitsTaken = 0
   let playerTurn = player.speed >= enemy.speed
   let guard = 0
-
-  while (playerHp > 0 && enemyHp > 0 && guard < 240) {
+  while (state.playerHp > 0 && state.enemyHp > 0 && guard < 240) {
     guard += 1
-    if (playerTurn) {
-      const weapon = weapons.length ? chooseWeapon(weapons, player, { hp: enemyHp, armor: enemyArmor, speed: enemySpeed }, rng) : null
-      const style = weapon?.part.style ?? 'impact'
-      const name = weapon?.part.name ?? 'frame'
-      const chance = hitChance(player, { ...enemy, speed: enemySpeed, armor: enemyArmor }, style, enemySpeed)
-      if (rng() >= chance) {
-        actions.push({
-          id: actions.length + 1,
-          attacker: 'player',
-          kind: 'dodge',
-          damage: 0,
-          playerHp,
-          enemyHp,
-          weaponId: weapon?.part.id,
-          weaponUid: weapon?.uid,
-          style: style ?? undefined,
-          line: `${enemy.name} dodges ${name}.`,
-        })
-      } else if (weapon) {
-        const strike = weaponDamage(weapon.part, enemyArmor, powerBonus, rng)
-        enemyHp = Math.max(0, enemyHp - strike.damage)
-        if (weapon.part.style === 'shred') enemyArmor = Math.max(0, enemyArmor - 2)
-        if (weapon.part.style === 'shock') enemySpeed = Math.max(0, enemySpeed - 2)
-        firedUids.push(weapon.uid)
-        const extra = strike.notes.length ? ` (${strike.notes.join(', ')})` : ''
-        const down = enemyHp === 0 ? ` ${enemy.name} is down.` : ''
-        actions.push({
-          id: actions.length + 1,
-          attacker: 'player',
-          kind: 'hit',
-          damage: strike.damage,
-          playerHp,
-          enemyHp,
-          weaponId: weapon.part.id,
-          weaponUid: weapon.uid,
-          style: weapon.part.style ?? undefined,
-          line: `${name} hits ${enemy.name} for ${strike.damage}${extra}.${down}`,
-        })
-      }
-    } else {
-      const chance = hitChance(enemy, player, 'impact', player.speed)
-      if (rng() >= chance) {
-        actions.push({
-          id: actions.length + 1,
-          attacker: 'enemy',
-          kind: 'dodge',
-          damage: 0,
-          playerHp,
-          enemyHp,
-          line: `${player.name} dodges ${enemy.name}.`,
-        })
-      } else {
-        const damage = roll(enemy.power, player.armor, rng)
-        playerHp = Math.max(0, playerHp - damage)
-        hitsTaken += 1
-        const down = playerHp === 0 ? ` ${player.name} is down.` : ''
-        actions.push({
-          id: actions.length + 1,
-          attacker: 'enemy',
-          kind: 'hit',
-          damage,
-          playerHp,
-          enemyHp,
-          line: `${enemy.name} hits ${player.name} for ${damage}.${down}`,
-        })
-      }
-    }
+    if (playerTurn) actions.push(playerStrike(state, player, enemy, autoWeapon(state, player, weapons, rng), powerBonus, rng))
+    else actions.push(enemyStrike(state, player, enemy, rng))
     playerTurn = !playerTurn
   }
-
-  const winner = enemyHp <= 0 && playerHp > 0 ? 'player' : 'enemy'
-  return { actions, winner, playerHp, enemyHp, hitsTaken, firedUids }
+  const winner = state.enemyHp <= 0 && state.playerHp > 0 ? 'player' : 'enemy'
+  return { actions, winner, playerHp: state.playerHp, enemyHp: state.enemyHp, hitsTaken: state.hitsTaken, firedUids: state.firedUids }
 }
 
 function mulberry32(seed: number): () => number {

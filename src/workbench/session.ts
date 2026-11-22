@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { studioEnvironment } from './env'
 import type { BenchHandlers, BenchSnapshot, Tag } from './types'
 import {
   block,
@@ -180,6 +181,8 @@ export class BenchSession {
 
   private buildRoom() {
     this.scene.background = new THREE.Color(0x1b232d)
+    this.scene.environment = studioEnvironment(this.renderer)
+    this.scene.environmentIntensity = 0.6
     const hemi = new THREE.HemisphereLight(0xe7eef8, 0x3a3428, 1.7)
     const key = new THREE.DirectionalLight(0xfff4e4, 5.5)
     key.position.set(1.6, 4.4, 4.2)

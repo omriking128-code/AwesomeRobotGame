@@ -98,6 +98,8 @@ h3 { margin: 0; font-size: 18px; line-height: 1.2; }
   font-weight: 700;
 }
 .shop-launch:hover, .deploy:hover, .buy.can-afford:hover, .tab.on:hover { background: #ffc04a; }
+.shop-launch.slim { color: var(--amber); font-weight: 700; border-color: #6b5320; background: #151b22; }
+.shop-launch.slim:hover { background: #222a34; }
 
 .primer {
   display: grid;
@@ -421,4 +423,139 @@ h3 { margin: 0; font-size: 18px; line-height: 1.2; }
   .fighter .pose.dodge,
   .floater,
   .ring.shake { animation: none !important; }
+}
+
+.showcase-canvas, .battle-canvas { display: block; width: 100%; height: 100%; }
+.preview { width: 160px; height: 200px; }
+.part-icon.render { background: radial-gradient(circle at 50% 40%, #2c3846, #121820 75%); border: 1px solid var(--line); object-fit: contain; }
+.ghost.on { background: #2a3442; border-color: #5a6c80; }
+
+.app.in-battle { width: min(1280px, 100%); }
+.battle { height: 100%; display: flex; flex-direction: column; gap: 10px; padding-bottom: 12px; }
+.battle-stage {
+  position: relative;
+  flex: 1;
+  min-height: 300px;
+  overflow: hidden;
+  border: 3px solid #0d1117;
+  border-radius: 14px;
+  box-shadow: 0 0 0 2px #3a4656;
+}
+.hud-box {
+  position: absolute;
+  z-index: 2;
+  width: min(330px, 46%);
+  padding: 10px 14px 10px;
+  color: #1d2430;
+  background: linear-gradient(#fbf8ee, #e9e2cc);
+  border: 3px solid #2b3240;
+  border-radius: 12px 4px 12px 4px;
+  box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.35);
+}
+.hud-box.foe { top: 16px; left: 16px; }
+.hud-box.mine { right: 16px; bottom: 16px; }
+.hud-name { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.hud-name strong { font-family: Rajdhani, sans-serif; font-size: 22px; line-height: 1; }
+.hud-name span { font-family: Rajdhani, sans-serif; font-weight: 700; font-size: 18px; }
+.hud-bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 3px 4px 3px 6px; background: #3a4150; border-radius: 6px; }
+.hud-bar em { font-style: normal; font-weight: 700; font-size: 12px; color: #ffb020; }
+.hud-bar span { flex: 1; height: 10px; background: #1a1f28; border-radius: 4px; overflow: hidden; }
+.hud-bar i { display: block; height: 100%; border-radius: 4px; transition: width 0.6s ease, background-color 0.3s; }
+.hud-bar i.ok { background: #36d17a; }
+.hud-bar i.mid { background: #f2c12e; }
+.hud-bar i.low { background: #ef4a3a; }
+.hud-hp { margin: 4px 2px 0; text-align: right; font-family: Rajdhani, sans-serif; font-size: 20px; font-weight: 700; }
+
+.battle-console { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 0.85fr); gap: 10px; min-height: 140px; }
+.dialog {
+  position: relative;
+  text-align: left;
+  padding: 16px 20px;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #1d2430;
+  background: #fbfaf5;
+  border: 4px solid #2b3240;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 3px #c9d3df, 4px 4px 0 rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+.dialog-caret { position: absolute; right: 16px; bottom: 10px; font-size: 14px; color: #d0452a; animation: caret 0.8s steps(2) infinite; }
+@keyframes caret { 50% { transform: translateY(3px); } }
+.battle-menu { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.battle-menu.over { grid-template-columns: 1fr; }
+.cmd {
+  font-family: Rajdhani, sans-serif;
+  font-size: 26px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #fff;
+  border-radius: 12px;
+  border: 3px solid rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 -5px 0 rgba(0, 0, 0, 0.22), inset 0 3px 0 rgba(255, 255, 255, 0.25);
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+}
+.cmd:hover { filter: brightness(1.1); }
+.cmd:active { transform: translateY(2px); }
+.cmd.fight { background: #d8452a; }
+.cmd.scan { background: #d99a1e; }
+.cmd.auto { background: #3a9e5a; }
+.cmd.run { background: #3770c4; }
+.move-panel { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 8px; }
+.moves { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-height: 190px; overflow: auto; align-content: start; }
+.move {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 6px 10px;
+  text-align: left;
+  font-weight: 700;
+  color: #fff;
+  border-radius: 10px;
+  border: 3px solid rgba(0, 0, 0, 0.4);
+  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.2);
+  background: #6a7480;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.4);
+}
+.move .part-icon { flex: none; border-radius: 6px; }
+.move span { overflow-wrap: anywhere; }
+.move:hover { filter: brightness(1.12); }
+.style-impact { background: #8a6a4a; }
+.style-rapid { background: #b0475e; }
+.style-beam { background: #2f9fb8; }
+.style-blast { background: #d0702a; }
+.style-pierce { background: #6b7d94; }
+.style-burn { background: #d8452a; }
+.style-shock { background: #c8a51a; }
+.style-shred { background: #8a5a3a; }
+.style-yank { background: #6a4fb0; }
+.style-hammer { background: #4a4a6a; }
+.move-info, .scan {
+  margin: 0;
+  padding: 10px 12px;
+  color: #1d2430;
+  background: #fbfaf5;
+  border: 3px solid #2b3240;
+  border-radius: 10px;
+}
+.move-info { display: flex; flex-direction: column; gap: 4px; }
+.move-info p { margin: 0; font-weight: 700; }
+.move-info .fine { color: #4a5568; font-weight: 600; }
+.type { display: inline-block; padding: 2px 10px; color: #fff; border-radius: 999px; font-size: 14px; }
+.back { margin-top: auto; height: 34px; border-radius: 8px; color: #fff; background: #3a4656; font-weight: 700; }
+.scan { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.scan dt { font-size: 12px; color: #4a5568; }
+.scan dd { margin: 0; font-family: Rajdhani, sans-serif; font-size: 22px; font-weight: 700; }
+.cmd.wide { min-height: 70px; display: grid; place-items: center; }
+
+@media (max-width: 860px) {
+  .battle-console { grid-template-columns: 1fr; }
+  .move-panel { grid-template-columns: 1fr; }
+  .dialog { font-size: 18px; min-height: 90px; }
+  .cmd { font-size: 20px; min-height: 52px; }
+  .hud-box { width: 52%; padding: 6px 8px; }
+  .hud-name strong { font-size: 17px; }
 }

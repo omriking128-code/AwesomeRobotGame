@@ -7,7 +7,7 @@ export const RIG = { x: 41, y: 28, scale: 4 }
 
 type Shell = { light: string; metal: string; dark: string; trim: string; eye: string }
 
-const SHELLS: Record<string, Shell> = {
+export const SHELLS: Record<string, Shell> = {
   frame: { light: '#e7eef4', metal: '#8b97a3', dark: '#3c4650', trim: '#ffb020', eye: '#7dfff2' },
   tin: { light: '#e7eef5', metal: '#8ea6bb', dark: '#3e5163', trim: '#ffb020', eye: '#7dfff2' },
   bolt: { light: '#d5dde6', metal: '#6d7c8c', dark: '#2c3642', trim: '#d7e2ee', eye: '#cfe6ff' },
@@ -19,7 +19,7 @@ const SHELLS: Record<string, Shell> = {
 
 type Paint = { light: string; metal: string; dark: string; trim: string; eye: string; ink: string }
 
-const PAINTS: Record<string, Paint> = {
+export const PAINTS: Record<string, Paint> = {
   player: { light: '#e7eef5', metal: '#8ea6bb', dark: '#3e5163', trim: '#ffb020', eye: '#7dfff2', ink: '#10181c' },
   rat: { light: '#d5e2a8', metal: '#7f935c', dark: '#2f3a24', trim: '#e6ff6a', eye: '#f4ffb0', ink: '#1a1f12' },
   bruiser: { light: '#ffb199', metal: '#d2563a', dark: '#6a2418', trim: '#ffd0b0', eye: '#ffe08a', ink: '#2a0c08' },

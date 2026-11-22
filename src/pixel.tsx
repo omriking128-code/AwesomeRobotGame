@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, useEffect, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { PART_ART } from './part-art'
+import { partThumb } from './workbench/thumbs'
 
 export const INK: Record<string, string> = {
   o: '#140e0a',
@@ -116,6 +117,8 @@ function framed(rows: readonly string[]) {
 }
 
 export function PartIcon({ id, size = 64 }: { id: string; size?: number }) {
+  const url = partThumb(id)
+  if (url) return <img className="part-icon render" src={url} width={size} height={size} alt="" aria-hidden="true" />
   const rows = PART_ART[id]
   if (!rows) return null
   const { cropped, side, ox, oy } = framed(rows)
