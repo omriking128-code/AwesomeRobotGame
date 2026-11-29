@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { Assembly, OwnedPart } from '../parts'
-import { BUILD_STEPS, catalog, currentStep, emptyAssembly, partByUid, processorSlots, stepDone } from '../parts'
+import { BUILD_STEPS, catalog, currentStep, installedUids, processorSlots, stepDone, unequip } from '../parts'
 import { playBoot, playSnap, playWire } from '../sound'
 import { BenchCanvas } from './BenchCanvas'
 import type { BenchSnapshot, HotSocket, Interact, TrayItem } from '../workbench/types'
@@ -95,7 +95,7 @@ export function BuildBench({
                 cooled: false,
                 weaponUids,
                 wiredUids: current.wiredUids.filter((uid) => weaponUids.includes(uid)),
-                weaponsPlaced: false,
+                weaponsPlaced: current.weaponsPlaced && weaponUids.length > 0,
               })
             }
             if (drop.drag === 'cooler') commit({ ...current, cooled: true })
@@ -103,12 +103,20 @@ export function BuildBench({
               bolts.current = [false, false]
               commit({ ...current, wheelUid: drop.uid, wheelBolts: 0, wheelsMounted: false })
             }
+            if (drop.drag === 'weapon' && drop.uid && drop.socket?.startsWith('weapon-at-')) {
+              const index = Number(drop.socket.slice(10))
+              const old = current.weaponUids[index]
+              if (!old || current.weaponUids.includes(drop.uid)) return
+              const weaponUids = current.weaponUids.map((uid) => (uid === old ? drop.uid as string : uid))
+              commit({ ...current, weaponUids, wiredUids: current.wiredUids.map((uid) => (uid === old ? drop.uid as string : uid)) })
+              return
+            }
             if (drop.drag === 'weapon' && drop.uid) {
               const open = processorSlots(owned, current)
               if (current.weaponUids.includes(drop.uid) || current.weaponUids.length >= open) return
               const weaponUids = [...current.weaponUids, drop.uid]
               const ownedWeapons = owned.filter((item) => catalog(item.id).kind === 'weapon').length
-              const placed = weaponUids.length >= Math.min(open, ownedWeapons) && weaponUids.length > 0
+              const placed = current.weaponsPlaced || (weaponUids.length >= Math.min(open, ownedWeapons) && weaponUids.length > 0)
               commit({ ...current, weaponUids, wiredUids: weaponUids, weaponsPlaced: placed })
             }
             if (drop.drag === 'gpu' && drop.uid) commit({ ...current, gpuUid: drop.uid, gpuSkipped: false, gpuWired: false })
@@ -121,7 +129,11 @@ export function BuildBench({
               const plates = [1, 2, 4, 8].filter((bit) => covered & bit).length
               commit({ ...current, materialUid: drop.uid, covered, plates })
             }
-            if (drop.drag === 'strip') commit(emptyAssembly())
+            if (drop.drag === 'shell' && drop.uid) commit({ ...current, materialUid: drop.uid, covered: 0, plates: 0 })
+            if (drop.drag === 'remove' && drop.uid) {
+              if (drop.uid === current.wheelUid) bolts.current = [false, false]
+              commit(unequip(current, drop.uid))
+            }
           },
           onSmearDone: () => commit({ ...assemblyRef.current, paste: 100 }),
           onScrewDone: (index) => {
@@ -203,7 +215,22 @@ function planBench(parts: OwnedPart[], assembly: Assembly): { interact: Interact
       hot: ZONES.map((zone) => ({ id: `plate-${zone.bit}`, drag: 'plate', bit: zone.bit })),
     }
   }
-  return { interact: { type: 'ready' }, tray: [], hot: [{ id: 'bin', drag: 'strip' }] }
+  const fitted = installedUids(assembly)
+  const spares = parts.filter((item) => !fitted.includes(item.uid))
+  const dragFor: Record<string, string> = { processor: 'processor', wheels: 'wheels', weapon: 'weapon', gpu: 'gpu', os: 'os', material: 'shell' }
+  const tray: TrayItem[] = spares.map((item) => ({ key: item.uid, drag: dragFor[catalog(item.id).kind], uid: item.uid, partId: item.id, label: catalog(item.id).name }))
+  const spare = (kind: string) => spares.some((item) => catalog(item.id).kind === kind)
+  const hot: HotSocket[] = [{ id: 'bin', drag: 'remove' }]
+  if (spare('processor')) hot.push({ id: 'processor', drag: 'processor' })
+  if (spare('wheels')) hot.push({ id: 'axle', drag: 'wheels' })
+  if (spare('gpu')) hot.push({ id: 'gpu', drag: 'gpu' })
+  if (spare('os')) hot.push({ id: 'os', drag: 'os' })
+  if (spare('material')) hot.push({ id: 'plate-1', drag: 'shell' })
+  if (spare('weapon')) {
+    if (assembly.weaponUids.length < processorSlots(parts, assembly)) hot.push({ id: 'weapon', drag: 'weapon' })
+    assembly.weaponUids.forEach((_, index) => hot.push({ id: `weapon-at-${index}`, drag: 'weapon' }))
+  }
+  return { interact: { type: 'ready' }, tray, hot }
 }
 
 function describe(parts: OwnedPart[], assembly: Assembly) {
@@ -214,19 +241,25 @@ function describe(parts: OwnedPart[], assembly: Assembly) {
   }
   if (step === 'processor' && assembly.paste < 100) return { title: 'Spread thermal paste', body: 'Hold on the metal cap and smear paste across it until the coat is even.' }
   if (step === 'processor') return { title: 'Mount the cooler', body: 'Pick up the fin stack and press it onto the paste.' }
-  if (step === 'wheels' && !assembly.wheelUid) return { title: 'Set the wheels', body: 'Drop a wheel set onto the axle between the feet.' }
-  if (step === 'wheels') return { title: 'Tighten the lug nuts', body: 'Grab each screw and turn it through a full circle.' }
+  if (step === 'wheels' && !assembly.wheelUid) return { title: 'Set the wheels', body: 'Drop a wheel set under Rivet’s feet.' }
+  if (step === 'wheels') return { title: 'Tighten the lug nuts', body: 'Grab the screw on each skate and turn it through a full circle.' }
   if (step === 'weapons') {
     const slots = processorSlots(parts, assembly)
     return { title: 'Mount the weapons', body: has('weapon') ? `This processor has ${slots} ports. Drop every weapon you own onto the glowing hardpoint, up to that limit.` : 'Buy a weapon in the part shop.' }
   }
   if (step === 'gpu' && !assembly.gpuUid && !assembly.gpuSkipped) {
-    return { title: 'Fill the side bay', body: has('gpu') ? 'Slide the card into the bay on Rivet’s side.' : 'No GPU in the pile. Drop the bay cover over the empty slot, or buy a card.' }
+    return { title: 'Fill the back bay', body: has('gpu') ? 'Slide the card into the bay on Rivet’s back.' : 'No GPU in the pile. Drop the bay cover over the empty slot on Rivet’s back, or buy a card.' }
   }
   if (step === 'gpu') return { title: 'Plug in the power lead', body: 'Grab the cable and seat the plug on the card.' }
-  if (step === 'os' && !assembly.osUid) return { title: 'Install the cartridge', body: 'Slide the OS into the slot in the head.' }
-  if (step === 'os') return { title: 'Booting', body: 'The board is posting. The eye comes up on its own.' }
+  if (step === 'os' && !assembly.osUid) return { title: 'Install the cartridge', body: 'Slide the OS into the slot on top of Rivet’s head.' }
+  if (step === 'os') return { title: 'Booting', body: 'The board is posting. The face lights up on its own.' }
   if (step === 'shell') return { title: 'Close the shell', body: 'Snap a plate onto the chest, both sides, and the head. The socket glows where the next plate goes.' }
-  const name = partByUid(parts, assembly.processorUid)
-  return { title: 'Rivet is online', body: name ? 'Drag the processor off the chest and into the scrap bin if you want to strip the build.' : 'Rivet is ready for the pit.' }
+  const fitted = installedUids(assembly)
+  const spares = parts.filter((item) => !fitted.includes(item.uid)).length
+  return {
+    title: 'Rivet is online',
+    body: spares
+      ? `You have ${spares} spare ${spares === 1 ? 'part' : 'parts'} on the tray. Drop one on Rivet to fit it or swap it for the part in that spot. Drag a fitted part into the spares bin to take it off.`
+      : 'Drag a fitted part into the spares bin to take it off. New parts from the shop show up on the tray here.',
+  }
 }

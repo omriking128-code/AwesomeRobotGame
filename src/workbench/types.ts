@@ -45,6 +45,7 @@ export type BenchDrop = {
   uid?: string
   bit?: number
   partId?: string
+  socket?: string
 }
 
 export type BenchHandlers = {
@@ -67,5 +68,6 @@ export type Tag = {
   stroke?: boolean
   denied?: boolean
   role?: string
+  part?: boolean
   anchor?: string
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { studioEnvironment } from './env'
-import type { BenchHandlers, BenchSnapshot, Tag } from './types'
+import type { BenchDrop, BenchHandlers, BenchSnapshot, Tag } from './types'
 import {
   block,
   brushed,
@@ -9,7 +9,6 @@ import {
   makeCooler,
   makeCpu,
   makePlug,
-  makeRobot,
   makeScrew,
   makeWheels,
   metal,
@@ -19,6 +18,8 @@ import {
   tag,
   trayMesh,
 } from './meshes'
+import { instantiate, loadRobot, loadedRobot } from './robotModel'
+import { benchSockets, bodyColors, eyeColor, fitParts, weaponMount, type Placer } from './rivet'
 
 type Drag = {
   obj: THREE.Object3D
@@ -35,7 +36,42 @@ type Tween = {
   t: number
 }
 
+type Seat = {
+  obj: THREE.Object3D
+  start: THREE.Vector3
+  end: THREE.Vector3
+  startScale: THREE.Vector3
+  endScale: THREE.Vector3
+  t: number
+  drop: BenchDrop
+}
+
 type Frame = { target: THREE.Vector3; radius: number; phi: number; theta: number; yaw: number }
+
+const TRAY_SCALE: Record<string, number> = {
+  processor: 1.7,
+  os: 1.6,
+  weapon: 1,
+  wheels: 0.55,
+  gpu: 0.95,
+  cooler: 1.1,
+  plate: 0.75,
+  shell: 0.75,
+  cover: 0.8,
+}
+
+const SEATED_SCALE: Record<string, number> = {
+  processor: 1,
+  os: 0.85,
+  wheels: 1,
+  gpu: 1,
+  cooler: 0.92,
+  plate: 1,
+  shell: 1,
+  cover: 1,
+}
+
+const ROBOT_ANCHORS = ['processor', 'cooler', 'axle', 'weapon', 'gpu', 'gpu-port', 'psu', 'os', 'plate-1', 'plate-2', 'plate-4', 'plate-8']
 
 const _ndc = new THREE.Vector2()
 const _hit = new THREE.Vector3()
@@ -57,17 +93,23 @@ function signature(snapshot: BenchSnapshot) {
 function frameFor(snapshot: BenchSnapshot): Frame {
   const job = snapshot.mode === 'repair' && snapshot.interact.type !== 'idle'
   if (snapshot.mode === 'pit') return { target: new THREE.Vector3(0.25, 0.72, 0), radius: 2.7, phi: 1.12, theta: 0.4, yaw: 0.45 }
-  if (snapshot.interact.type === 'paste' && snapshot.mode === 'build') return { target: new THREE.Vector3(0.28, 0.76, 0.2), radius: 1.2, phi: 1.28, theta: 0.02, yaw: 0 }
-  if (snapshot.interact.type === 'screw' && snapshot.mode === 'build') return { target: new THREE.Vector3(0.28, 0.2, 0.12), radius: 1.75, phi: 1.02, theta: 0.25, yaw: 0.15 }
+  const build = snapshot.mode === 'build'
+  if (snapshot.interact.type === 'paste' && build) return { target: new THREE.Vector3(0.28, 0.63, 0.22), radius: 1.05, phi: 1.36, theta: 0.02, yaw: 0 }
+  if (snapshot.interact.type === 'screw' && build) return { target: new THREE.Vector3(0.28, 0.1, 0.18), radius: 1.45, phi: 0.98, theta: 0.2, yaw: 0.12 }
+  if (snapshot.interact.type === 'cable' && build) return { target: new THREE.Vector3(0.28, 0.6, 0), radius: 1.9, phi: 1.18, theta: 0.3, yaw: Math.PI + 0.3 }
   if (snapshot.interact.type === 'cable') return { target: new THREE.Vector3(0.05, 0.66, 0.05), radius: 2.15, phi: 1.12, theta: -0.45, yaw: -0.45 }
+  if (snapshot.interact.type === 'boot' && build) return { target: new THREE.Vector3(0.28, 1.12, 0.05), radius: 1.9, phi: 1.12, theta: 0.12, yaw: 0.25 }
   if (snapshot.interact.type === 'boot') return { target: new THREE.Vector3(0.28, 1.16, 0.08), radius: 1.45, phi: 1.18, theta: 0.12, yaw: 0.1 }
+  const only = snapshot.interact.type === 'place' && snapshot.hot.length === 1 ? snapshot.hot[0].id : null
+  if (build && (only === 'gpu')) return { target: new THREE.Vector3(-0.35, 0.6, 0.05), radius: 3.6, phi: 1.1, theta: 0.18, yaw: Math.PI + 0.5 }
+  if (build && only === 'os') return { target: new THREE.Vector3(-0.35, 0.78, 0.05), radius: 3.7, phi: 0.98, theta: 0.18, yaw: 0.6 }
   if (job) return { target: new THREE.Vector3(0.05, 0.28, 0.9), radius: 1.65, phi: 0.9, theta: 0.12, yaw: 0.2 }
   if (snapshot.mode === 'repair') return { target: new THREE.Vector3(0.15, 0.72, 0.1), radius: 3.55, phi: 1.08, theta: 0.28, yaw: 0.35 }
   return { target: new THREE.Vector3(-0.05, 0.7, 0.05), radius: 4.05, phi: 1.1, theta: 0.18, yaw: 0.32 }
 }
 
 function interactKey(snapshot: BenchSnapshot) {
-  return `${snapshot.mode}:${JSON.stringify(snapshot.interact)}`
+  return `${snapshot.mode}:${JSON.stringify(snapshot.interact)}:${snapshot.hot.map((hot) => hot.id).join(',')}`
 }
 
 export class BenchSession {
@@ -106,6 +148,9 @@ export class BenchSession {
   private userAimed = false
   private drag: Drag | null = null
   private tween: Tween | null = null
+  private seat: Seat | null = null
+  private pops: { obj: THREE.Object3D; base: THREE.Vector3; t: number }[] = []
+  private popUid: string | null = null
   private orbiting = false
   private painting = false
   private suppress = false
@@ -149,6 +194,17 @@ export class BenchSession {
     this.observer = new ResizeObserver(() => this.resize())
     this.observer.observe(canvas)
     this.frameId = requestAnimationFrame(this.animate)
+    void loadRobot().then(() => {
+      if (this.disposed || !this.snapshot) return
+      if (this.busy()) this.queued = this.snapshot
+      else this.rebuild(this.snapshot)
+    })
+  }
+
+  private disposed = false
+
+  private busy() {
+    return Boolean(this.drag || this.painting || this.screwing || this.stroking || this.tween || this.seat || this.suppress)
   }
 
   private observer: ResizeObserver
@@ -159,7 +215,7 @@ export class BenchSession {
 
   setSnapshot(snapshot: BenchSnapshot) {
     this.snapshot = snapshot
-    if (this.drag || this.painting || this.screwing || this.stroking || this.tween || this.suppress) {
+    if (this.busy()) {
       this.queued = snapshot
       return
     }
@@ -167,6 +223,7 @@ export class BenchSession {
   }
 
   dispose() {
+    this.disposed = true
     cancelAnimationFrame(this.frameId)
     this.observer.disconnect()
     this.canvas.removeEventListener('pointerdown', this.onDown)
@@ -235,7 +292,7 @@ export class BenchSession {
     left.position.set(-0.22, 0.11, 0)
     const right = left.clone()
     right.position.x = 0.22
-    const labelMap = labelTexture('SCRAP', '#6a2a22', '#f4e2c4')
+    const labelMap = labelTexture('SPARES', '#23384a', '#f4e2c4')
     const label = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.12), new THREE.MeshBasicMaterial({ map: labelMap, transparent: true }))
     label.position.set(0, 0.12, 0.2)
     bin.add(bottom, front, back, left, right, label)
@@ -269,15 +326,24 @@ export class BenchSession {
       if (old) anchor.remove(old)
     }
 
-    const robot = makeRobot(snapshot.parts, snapshot.assembly)
+    const robot = new THREE.Group()
+    robot.name = 'rivet'
     robot.rotation.y = this.yaw
     robot.position.set(0.28, 0, 0)
     this.dynamic.add(robot)
+    const gltf = loadedRobot()
+    if (gltf) {
+      const colors = bodyColors(snapshot.parts, snapshot.assembly)
+      const made = instantiate(gltf, { ...colors, trim: '#ffb020', eye: eyeColor(snapshot.parts, snapshot.assembly), kind: 'player' })
+      const body = made.holder
+      const put: Placer = (_bone, obj) => body.add(obj)
+      body.position.y = fitParts(snapshot.parts, snapshot.assembly, put, 1, true)
+      benchSockets(snapshot.assembly, put)
+      robot.add(body)
+    }
     robot.traverse((child) => {
       if (this.anchors.has(child.name) || this.permanent.has(child.name)) return
-      if (['processor', 'cooler', 'axle', 'weapon', 'gpu', 'gpu-port', 'psu', 'os', 'plate-1', 'plate-2', 'plate-4', 'plate-8'].includes(child.name)) {
-        this.anchors.set(child.name, child)
-      }
+      if (ROBOT_ANCHORS.includes(child.name) || child.name.startsWith('weapon-at-')) this.anchors.set(child.name, child)
     })
 
     this.decorateRobot(snapshot, robot)
@@ -288,6 +354,13 @@ export class BenchSession {
     if (snapshot.interact.type === 'mat-gpu' && snapshot.interact.phase === 'scrub') this.preparePaste('clean')
     this.sign = signature(snapshot)
     this.snapshot = snapshot
+    if (this.popUid) {
+      const uid = this.popUid
+      this.popUid = null
+      robot.traverse((child) => {
+        if (child.userData.part && (child.userData.uid === uid || child.userData.role === uid)) this.pops.push({ obj: child, base: child.scale.clone(), t: 0 })
+      })
+    }
   }
 
   private decorateRobot(snapshot: BenchSnapshot, robot: THREE.Group) {
@@ -295,33 +368,24 @@ export class BenchSession {
     if (snapshot.mode === 'repair' && snapshot.interact.type === 'idle') {
       robot.traverse((child) => {
         const data = child.userData as Tag
-        if (!data.role || !data.uid || child.parent !== robot) return
+        if (!data.role || !data.uid || !data.part) return
         const durability = worn.get(data.uid) ?? 100
         if (durability <= 0) tag(child, { drag: 'scrap' })
         else if (durability < 100) tag(child, snapshot.denyUids.includes(data.uid) ? { denied: true } : { drag: 'repair' })
       })
     }
-    if (snapshot.interact.type === 'ready') {
-      const cpu = robot.getObjectByName('cpu')
-      if (cpu) tag(cpu, { drag: 'strip', label: 'Core' })
-    }
-    if (snapshot.assembly.gpuWired) {
-      const from = robot.getObjectByName('psu')
-      const to = robot.getObjectByName('gpu-port')
-      if (from && to) {
-        robot.updateWorldMatrix(true, true)
-        const localFrom = robot.worldToLocal(from.getWorldPosition(new THREE.Vector3()))
-        const localTo = robot.worldToLocal(to.getWorldPosition(new THREE.Vector3()))
-        robot.add(makeCable(localFrom, localTo))
-      }
+    if (snapshot.mode === 'build' && snapshot.hot.some((hot) => hot.drag === 'remove')) {
+      robot.traverse((child) => {
+        const data = child.userData as Tag
+        if (data.part && data.uid) tag(child, { drag: 'remove' })
+      })
     }
     if (snapshot.interact.type === 'cable') {
       const from = robot.getObjectByName('psu')
       if (from) {
         const plug = makePlug()
         from.getWorldPosition(plug.position)
-        plug.position.x += 0.08
-        plug.position.y += 0.04
+        plug.position.y += 0.06
         tag(plug, { drag: 'cable', label: 'Power cable' })
         this.plug = plug
         this.dynamic.add(plug)
@@ -333,17 +397,19 @@ export class BenchSession {
   private buildTray(snapshot: BenchSnapshot) {
     snapshot.tray.forEach((item, index) => {
       const mesh = trayMesh(item.drag, item.partId, item.bit)
-      const scale = item.drag === 'processor' || item.drag === 'os' ? 2.5 : item.drag === 'weapon' ? 1.8 : 1.45
+      const scale = TRAY_SCALE[item.drag] ?? 1.2
       mesh.scale.multiplyScalar(scale)
+      if (item.drag === 'weapon') mesh.rotation.y = -0.55
+      mesh.userData.trayScale = scale
       const hit = new THREE.Mesh(
-        new THREE.BoxGeometry(0.28, 0.28, 0.28),
+        new THREE.BoxGeometry(0.22, 0.2, 0.2),
         new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
       )
       hit.scale.setScalar(1 / scale)
       mesh.add(hit)
-      const column = index % 2
-      const row = Math.floor(index / 2)
-      sit(mesh, -1.38 - column * 0.36, -0.55 + row * 0.34)
+      const column = index % 3
+      const row = Math.floor(index / 3)
+      sit(mesh, -1.25 - column * 0.3, -0.62 + row * 0.36)
       tag(mesh, { drag: item.drag, uid: item.uid, bit: item.bit, partId: item.partId, label: item.label, anchor: `tray-${item.key}` })
       mesh.name = `tray-${item.key}`
       this.dynamic.add(mesh)
@@ -380,16 +446,15 @@ export class BenchSession {
     }
     if (interact.type === 'screw' && snapshot.mode === 'repair') {
       const wheels = makeWheels(3)
-      wheels.scale.setScalar(1.5)
-      sit(wheels, 0.05, 0.95)
-      const radius = 0.1
-      ;[-0.28, 0.28].forEach((x, index) => {
+      ;[-0.18, 0.18].forEach((x, index) => {
         const screw = makeScrew()
-        screw.position.set(x, radius + 0.12, 0)
+        screw.position.set(x, 0.002, 0.24)
         screw.name = `screw-${index}`
         tag(screw, { screw: index })
         wheels.add(screw)
       })
+      wheels.scale.setScalar(1.5)
+      sit(wheels, 0.05, 0.85)
       this.dynamic.add(wheels)
     }
     if (interact.type === 'hone' || interact.type === 'weld') {
@@ -481,6 +546,7 @@ export class BenchSession {
         new THREE.MeshBasicMaterial({ color: 0xffc44a }),
       )
       glow.name = 'highlight'
+      glow.userData.accepts = hot.drag
       glow.raycast = () => undefined
       anchor.add(glow)
     }
@@ -527,9 +593,10 @@ export class BenchSession {
   }
 
   private clearDynamic() {
+    this.pops = []
     this.dynamic.traverse((child) => {
       const mesh = child as THREE.Mesh
-      if (mesh.geometry) mesh.geometry.dispose()
+      if (mesh.geometry && !mesh.userData.shared) mesh.geometry.dispose()
       const material = mesh.material
       if (Array.isArray(material)) material.forEach((entry) => entry.dispose())
       else if (material && 'dispose' in material) material.dispose()
@@ -572,8 +639,11 @@ export class BenchSession {
     const robot = this.dynamic.getObjectByName('rivet')
     if (robot) robot.rotation.y = this.yaw
     const time = performance.now() * 0.004
-    this.dynamic.traverse((child) => {
+    const picky = this.snapshot?.interact.type === 'ready'
+    const held = this.drag?.data.drag ?? this.seat?.drop.drag
+    this.scene.traverse((child) => {
       if (child.name !== 'highlight') return
+      if (picky) child.visible = held === child.userData.accepts
       const material = (child as THREE.Mesh).material
       if (material instanceof THREE.MeshBasicMaterial) material.opacity = 0.18 + Math.sin(time) * 0.12
     })
@@ -600,6 +670,35 @@ export class BenchSession {
         this.queued = null
         if (next) this.rebuild(next)
       }
+    }
+    if (this.seat) {
+      const seat = this.seat
+      seat.t = Math.min(1, seat.t + (this.reducedMotion ? 1 : 0.11))
+      const ease = 1 - (1 - seat.t) ** 3
+      seat.obj.position.lerpVectors(seat.start, seat.end, ease)
+      seat.obj.scale.lerpVectors(seat.startScale, seat.endScale, ease)
+      if (seat.t >= 1) {
+        this.seat = null
+        this.scene.remove(seat.obj)
+        this.disposeObj(seat.obj)
+        this.handlers.onDrop?.(seat.drop)
+        const next = this.queued
+        this.queued = null
+        if (next && signature(next) !== this.sign && !this.busy()) this.rebuild(next)
+      }
+    }
+    if (this.pops.length) {
+      for (const pop of this.pops) {
+        pop.t = Math.min(1, pop.t + 0.06)
+        const bump = 1 + Math.sin(pop.t * Math.PI) * 0.22
+        pop.obj.scale.copy(pop.base).multiplyScalar(bump)
+      }
+      this.pops = this.pops.filter((pop) => pop.t < 1)
+    }
+    if (this.snapshot?.assembly.osInstalled) {
+      this.dynamic.getObjectByName('rivet')?.traverse((child) => {
+        if (child.name === 'fan') child.rotation.z += 0.35
+      })
     }
     if (this.drag?.data.drag === 'cable' && this.plug) {
       if (this.cable) {
@@ -635,7 +734,6 @@ export class BenchSession {
       if (child.name === 'stroke') push('stroke', child)
       if (data.drag === 'cable') push('cable', child)
       if (data.drag === 'cooler') push('cooler', child)
-      if (data.drag === 'strip') push('strip', child)
       if (data.drag && data.uid) push(`part-${data.uid}`, child)
     })
     window.__benchAnchors = anchors
@@ -693,9 +791,9 @@ export class BenchSession {
     }
     const paintHit = hits.find((hit) => this.meaningful(hit.object)?.userData.paint)
     const paintingJob = this.snapshot?.interact.type === 'paste' || (this.snapshot?.interact.type === 'mat-gpu' && this.snapshot.interact.phase === 'scrub')
-    if (paintHit && paintingJob) {
+    if (paintingJob) {
       this.painting = true
-      this.paintAt(paintHit)
+      if (paintHit) this.paintAt(paintHit)
       return
     }
     const strokeHit = hits.find((hit) => this.meaningful(hit.object)?.userData.stroke)
@@ -711,17 +809,28 @@ export class BenchSession {
   }
 
   private startDrag(obj: THREE.Object3D, event: PointerEvent) {
+    if (this.hover === obj) {
+      obj.scale.multiplyScalar(1 / this.hoverScale)
+      this.hover = null
+    }
     const home = obj.getWorldPosition(new THREE.Vector3())
     const quat = obj.getWorldQuaternion(new THREE.Quaternion())
+    const size = obj.getWorldScale(new THREE.Vector3())
     obj.parent?.remove(obj)
     this.scene.add(obj)
     obj.position.copy(home)
     obj.quaternion.copy(quat)
+    obj.scale.copy(size)
     const normal = new THREE.Vector3()
     this.camera.getWorldDirection(normal)
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, home)
+    const front = new THREE.Vector3(0.28, 0.6, 0.55)
+    const depth = (point: THREE.Vector3) => point.clone().sub(this.camera.position).dot(normal)
+    const near = depth(front) < depth(home) ? front : home
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, near)
     const point = this.hitPlane(event, plane) ?? home.clone()
-    this.drag = { obj, plane, offset: home.clone().sub(point), home, data: { ...(obj.userData as Tag) } }
+    const offset = near === home ? home.clone().sub(point) : new THREE.Vector3()
+    obj.position.copy(point.clone().add(offset))
+    this.drag = { obj, plane, offset, home, data: { ...(obj.userData as Tag) } }
     this.canvas.style.cursor = 'grabbing'
   }
 
@@ -839,7 +948,7 @@ export class BenchSession {
     if (delta > Math.PI) delta -= Math.PI * 2
     if (delta < -Math.PI) delta += Math.PI * 2
     this.screwing.last = angle
-    this.screwing.total += delta
+    this.screwing.total += Math.abs(delta)
     const turns = Math.min(1, Math.abs(this.screwing.total) / (Math.PI * 2))
     this.screwing.obj.rotation.y = this.screwing.total
     this.screwing.obj.position.y = this.screwing.baseY - turns * 0.035
@@ -914,7 +1023,7 @@ export class BenchSession {
     this.canvas.style.cursor = 'default'
     const next = this.queued
     this.queued = null
-    if (next && signature(next) !== this.sign && !this.tween) this.rebuild(next)
+    if (next && signature(next) !== this.sign && !this.tween && !this.seat) this.rebuild(next)
   }
 
   private finishDrag() {
@@ -922,20 +1031,43 @@ export class BenchSession {
     const { obj, data } = this.drag
     const socket = this.screenSocket(data) ?? this.nearestHot(obj.position, data)
     if (socket) {
-      this.scene.remove(obj)
-      this.disposeObj(obj)
       this.drag = null
       if (this.cable) {
         this.scene.remove(this.cable)
         this.cable.geometry.dispose()
         this.cable = null
       }
-      this.handlers.onDrop?.({ drag: data.drag ?? '', uid: data.uid, bit: data.bit, partId: data.partId })
+      const anchor = this.anchors.get(socket)
+      const end = anchor ? anchor.getWorldPosition(new THREE.Vector3()) : obj.position.clone()
+      if (anchor && (data.drag === 'weapon' || socket.startsWith('weapon-at-'))) {
+        const index = socket.startsWith('weapon-at-') ? Number(socket.slice(10)) : this.snapshot?.assembly.weaponUids.length ?? 0
+        const mount = weaponMount(index)
+        const seated = (mount.size / ((obj.userData.trayScale as number) || 1))
+        this.startSeat(obj, end, seated, { drag: data.drag ?? '', uid: data.uid, bit: data.bit, partId: data.partId, socket })
+        return
+      }
+      const factor = data.drag === 'remove' || data.drag === 'scrap' || data.drag === 'repair'
+        ? 0.55
+        : (SEATED_SCALE[data.drag ?? ''] ?? 1) / ((obj.userData.trayScale as number) || 1)
+      this.startSeat(obj, end, factor, { drag: data.drag ?? '', uid: data.uid, bit: data.bit, partId: data.partId, socket })
       return
     }
     const home = this.drag.home.clone()
     this.drag = null
     this.tween = { obj, start: obj.position.clone(), home, t: 0 }
+  }
+
+  private startSeat(obj: THREE.Object3D, end: THREE.Vector3, factor: number, drop: BenchDrop) {
+    this.popUid = drop.drag === 'remove' || drop.drag === 'scrap' || drop.drag === 'repair' ? null : drop.uid ?? (drop.drag === 'cooler' ? 'processor' : null)
+    this.seat = {
+      obj,
+      start: obj.position.clone(),
+      end,
+      startScale: obj.scale.clone(),
+      endScale: obj.scale.clone().multiplyScalar(factor),
+      t: 0,
+      drop,
+    }
   }
 
   private screenSocket(data: Tag) {
@@ -972,7 +1104,7 @@ export class BenchSession {
   private disposeObj(obj: THREE.Object3D) {
     obj.traverse((child) => {
       const mesh = child as THREE.Mesh
-      if (mesh.geometry) mesh.geometry.dispose()
+      if (mesh.geometry && !mesh.userData.shared) mesh.geometry.dispose()
       const material = mesh.material
       if (Array.isArray(material)) material.forEach((entry) => entry.dispose())
       else if (material && 'dispose' in material) material.dispose()

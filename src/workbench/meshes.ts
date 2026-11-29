@@ -1,7 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { catalog } from '../parts'
-import type { Assembly, OwnedPart } from '../parts'
 import type { Tag } from './types'
 
 const CPU: Record<string, number> = {
@@ -73,222 +72,664 @@ export function shellColor(partId?: string) {
   return SHELL[catalog(partId).shell] ?? SHELL.frame
 }
 
+function emissive(color: number, glow: number, intensity = 0.9) {
+  return new THREE.MeshStandardMaterial({ color, emissive: glow, emissiveIntensity: intensity, roughness: 0.35, metalness: 0.2 })
+}
+
+function cylinder(radiusTop: number, radiusBottom: number, length: number, material: THREE.Material, segments = 18) {
+  return shade(new THREE.Mesh(new THREE.CylinderGeometry(radiusTop, radiusBottom, length, segments), material))
+}
+
+function alongX(mesh: THREE.Object3D) {
+  mesh.rotation.z = -Math.PI / 2
+  return mesh
+}
+
+function alongZ(mesh: THREE.Object3D) {
+  mesh.rotation.x = Math.PI / 2
+  return mesh
+}
+
+function chipLabel(id: string, color: number) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 128
+  const context = canvas.getContext('2d')
+  if (!context) return null
+  context.fillStyle = '#c9d0d8'
+  context.fillRect(0, 0, 128, 128)
+  context.fillStyle = `#${color.toString(16).padStart(6, '0')}`
+  context.fillRect(0, 92, 128, 36)
+  context.fillStyle = '#4a525c'
+  context.font = '700 20px sans-serif'
+  context.textAlign = 'center'
+  const words = catalog(id).name.toUpperCase().split(' ')
+  words.forEach((word, index) => context.fillText(word, 64, 40 + index * 24))
+  context.fillStyle = '#ffffff'
+  context.font = '700 16px sans-serif'
+  context.fillText(`${catalog(id).slots} PORT`, 64, 116)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
 export function makeCpu(id: string, pasted: boolean) {
   const group = new THREE.Group()
-  const board = block(0.16, 0.16, 0.018, plastic(0x2a241c))
-  const cap = block(0.11, 0.11, 0.014, metal(pasted ? 0x86c7a0 : (CPU[id] ?? 0xc5ccd4), 0.28, 0.88), )
-  cap.position.z = 0.014
-  const pins = shade(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.01, 0.012), metal(0xd7b25a, 0.32, 0.7)))
-  pins.position.set(0, -0.085, -0.004)
-  group.add(board, cap, pins)
+  const accent = CPU[id] ?? 0xc5ccd4
+  const board = block(0.16, 0.16, 0.012, plastic(0x1f5c38, 0.6))
+  group.add(board)
+  const pad = new THREE.BoxGeometry(0.009, 0.004, 0.003)
+  const gold = metal(0xe2bd5a, 0.25, 0.95)
+  for (let index = 0; index < 11; index += 1) {
+    const offset = -0.065 + index * 0.013
+    for (const [x, y, turn] of [[offset, -0.074, false], [offset, 0.074, false], [-0.074, offset, true], [0.074, offset, true]] as const) {
+      const contact = new THREE.Mesh(pad, gold)
+      contact.position.set(x, y, 0.007)
+      if (turn) contact.rotation.z = Math.PI / 2
+      group.add(contact)
+    }
+  }
+  const lidMaterial = metal(0xd5dbe2, 0.22, 0.92)
+  const lid = block(0.118, 0.118, 0.012, lidMaterial)
+  lid.position.z = 0.013
+  group.add(lid)
+  const label = chipLabel(id, accent)
+  if (label) {
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.1), new THREE.MeshStandardMaterial({ map: label, roughness: 0.3, metalness: 0.6 }))
+    face.position.z = 0.0196
+    group.add(face)
+  }
+  const notch = new THREE.Mesh(new THREE.CircleGeometry(0.008, 3), gold)
+  notch.position.set(-0.068, -0.068, 0.0065)
+  notch.rotation.z = Math.PI * 1.25
+  group.add(notch)
+  if (pasted) {
+    const blob = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.046, 0.006, 24), new THREE.MeshStandardMaterial({ color: 0xb5bcc4, roughness: 0.55, metalness: 0.15 })))
+    blob.rotation.x = Math.PI / 2
+    blob.position.z = 0.022
+    group.add(blob)
+  }
   return group
+}
+
+function makeFan(radius: number, frameColor: number, bladeColor: number) {
+  const fan = new THREE.Group()
+  const frame = shade(new THREE.Mesh(new THREE.TorusGeometry(radius, radius * 0.12, 8, 28), plastic(frameColor)))
+  const hub = cylinder(radius * 0.32, radius * 0.32, radius * 0.25, plastic(0x15181c))
+  alongZ(hub)
+  const cap = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.22, 18), plastic(0xffb020))
+  cap.position.z = radius * 0.13
+  fan.add(frame, hub, cap)
+  const bladeShape = new THREE.Shape()
+  bladeShape.moveTo(0, -radius * 0.08)
+  bladeShape.quadraticCurveTo(radius * 0.55, -radius * 0.28, radius * 0.92, -radius * 0.05)
+  bladeShape.quadraticCurveTo(radius * 0.6, radius * 0.18, 0, radius * 0.1)
+  const bladeGeometry = new THREE.ShapeGeometry(bladeShape)
+  const bladeMaterial = new THREE.MeshStandardMaterial({ color: bladeColor, roughness: 0.45, metalness: 0.2, side: THREE.DoubleSide })
+  for (let index = 0; index < 7; index += 1) {
+    const blade = new THREE.Mesh(bladeGeometry, bladeMaterial)
+    blade.rotation.z = (index / 7) * Math.PI * 2
+    blade.rotation.y = 0.35
+    fan.add(blade)
+  }
+  fan.name = 'fan'
+  return fan
 }
 
 export function makeCooler(facing: 'up' | 'out') {
   const group = new THREE.Group()
-  const copper = metal(0xb87333, 0.32, 0.86)
-  const finMetal = metal(0xd7dee6, 0.22, 0.92)
-  if (facing === 'out') {
-    const base = block(0.16, 0.16, 0.02, copper)
-    group.add(base)
-    for (let index = 0; index < 7; index += 1) {
-      const fin = shade(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.008, 0.09), finMetal))
-      fin.position.set(0, -0.055 + index * 0.018, 0.05)
-      group.add(fin)
+  const body = new THREE.Group()
+  const copper = metal(0xc0703a, 0.28, 0.9)
+  const finMetal = metal(0xd9e0e8, 0.2, 0.92)
+  const base = block(0.13, 0.13, 0.018, copper)
+  base.position.z = 0.009
+  body.add(base)
+  for (let index = 0; index < 4; index += 1) {
+    const x = -0.045 + index * 0.03
+    const pipe = cylinder(0.007, 0.007, 0.15, copper, 10)
+    pipe.position.set(x, 0, 0.026)
+    body.add(pipe)
+  }
+  for (let index = 0; index < 10; index += 1) {
+    const fin = shade(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.003), finMetal))
+    fin.position.z = 0.04 + index * 0.0055
+    body.add(fin)
+  }
+  const shroud = block(0.155, 0.155, 0.012, plastic(0x1a1e24))
+  shroud.position.z = 0.1
+  const fan = makeFan(0.062, 0x22262c, 0x3a4048)
+  fan.position.z = 0.108
+  body.add(shroud, fan)
+  if (facing === 'up') body.rotation.x = -Math.PI / 2
+  group.add(body)
+  return group
+}
+
+function wheel(radius: number, width: number, tier: number) {
+  const group = new THREE.Group()
+  const tire = shade(new THREE.Mesh(new THREE.TorusGeometry(radius * 0.72, radius * 0.3, 10, 24), rubber(0x16181b)))
+  tire.rotation.y = Math.PI / 2
+  tire.scale.z = width / (radius * 0.6)
+  const rim = cylinder(radius * 0.62, radius * 0.62, width * 0.92, metal(tier >= 4 ? 0xf0c56a : 0xc5ccd4, 0.25, 0.9), 20)
+  alongX(rim)
+  group.add(tire, rim)
+  if (tier >= 4) {
+    const glow = cylinder(radius * 0.3, radius * 0.3, width + 0.004, emissive(0xffb020, 0xff8a1f, 0.9), 14)
+    alongX(glow)
+    group.add(glow)
+  } else {
+    const hub = cylinder(radius * 0.22, radius * 0.22, width + 0.004, metal(0x2a3038), 10)
+    alongX(hub)
+    group.add(hub)
+  }
+  return group
+}
+
+export function makeSkate(tier: number) {
+  const group = new THREE.Group()
+  const level = Math.max(1, Math.min(tier, 5))
+  const radius = 0.026 + level * 0.005
+  const width = level >= 3 ? 0.05 : 0.036
+  const frameHeight = 0.03
+  const frameMaterial = metal(level >= 5 ? 0xe6c35c : level >= 3 ? 0x3a4450 : 0x5a646e, 0.32, 0.85)
+  const frame = block(0.11, frameHeight, 0.28, frameMaterial)
+  frame.position.set(0, -frameHeight / 2, 0.02)
+  group.add(frame)
+  const count = level >= 2 ? 3 : 2
+  const span = 0.2
+  const axleY = -frameHeight - radius * 0.75
+  for (let index = 0; index < count; index += 1) {
+    const z = 0.02 - span / 2 + (span / (count - 1)) * index
+    const spin = wheel(radius, width, level)
+    spin.position.set(0, axleY, z)
+    spin.name = 'spin'
+    group.add(spin)
+    for (const side of [-1, 1]) {
+      const strut = block(0.008, radius * 0.9, 0.03, frameMaterial)
+      strut.position.set(side * (width / 2 + 0.008), -frameHeight - radius * 0.35, z)
+      group.add(strut)
     }
-    return group
   }
-  const base = block(0.16, 0.028, 0.16, copper)
-  group.add(base)
-  for (let index = 0; index < 7; index += 1) {
-    const fin = shade(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.09, 0.008), finMetal))
-    fin.position.set(0, 0.055, -0.055 + index * 0.018)
-    group.add(fin)
+  if (level >= 5) {
+    const track = shade(new THREE.Mesh(new RoundedBoxGeometry(width + 0.012, radius * 2.3, span + radius * 2.2, 3, radius * 1.1), rubber(0x1c1a17)))
+    track.position.set(0, axleY, 0.02)
+    track.scale.x = 1.02
+    group.add(track)
   }
+  const toe = block(0.08, 0.012, 0.03, metal(0xffb020, 0.35, 0.6))
+  toe.position.set(0, -0.006, 0.16)
+  group.add(toe)
+  group.userData.lift = frameHeight + radius * 1.75
   return group
 }
 
 export function makeWheels(tier: number) {
   const group = new THREE.Group()
-  const radius = 0.07 + Math.min(tier, 5) * 0.012
-  const width = tier >= 3 ? 0.11 : 0.07
-  const span = 0.22
-  const axle = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, span * 2.15, 12), metal(0x9aa3ad)))
-  axle.rotation.z = Math.PI / 2
-  group.add(axle)
+  let lift = 0
   for (const side of [-1, 1]) {
-    const tire = shade(new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 22), rubber(tier >= 5 ? 0x241c14 : 0x1a1a1a)))
-    tire.rotation.z = Math.PI / 2
-    tire.position.x = side * span
-    const hub = shade(new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.38, radius * 0.38, width + 0.012, 14), metal(tier >= 4 ? 0xf0c56a : 0xc5ccd4, 0.3, 0.85)))
-    hub.rotation.z = Math.PI / 2
-    hub.position.x = side * span
-    if (tier >= 4) {
-      const lit = hub.material as THREE.MeshStandardMaterial
-      lit.emissive = new THREE.Color(0xff9a2a)
-      lit.emissiveIntensity = 0.45
-    }
-    group.add(tire, hub)
-    if (tier >= 3) {
-      for (let tooth = 0; tooth < 8; tooth += 1) {
-        const tread = shade(new THREE.Mesh(new THREE.BoxGeometry(width * 0.92, 0.012, 0.02), rubber(0x2c2c2c)))
-        const angle = (tooth / 8) * Math.PI * 2
-        tread.position.set(side * span, Math.sin(angle) * (radius - 0.004), Math.cos(angle) * (radius - 0.004))
-        tread.lookAt(side * span, 0, 0)
-        group.add(tread)
-      }
-    }
+    const skate = makeSkate(tier)
+    skate.position.x = side * 0.18
+    lift = skate.userData.lift as number
+    group.add(skate)
   }
-  group.position.y = radius
-  group.userData.wheelRadius = radius
+  group.position.y = lift
+  group.userData.wheelRadius = lift
+  group.userData.lift = lift
   return group
 }
 
 export function makeScrew() {
   const group = new THREE.Group()
-  const shaft = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.045, 12), metal(0x1a1a1a, 0.35, 0.7)))
-  const head = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.016, 12), metal(0x2c2c2c, 0.28, 0.82)))
-  head.position.y = 0.028
-  const slot = shade(new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.008, 0.008), metal(0x0c0c0c)))
-  slot.position.y = 0.038
-  const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.08, 8), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }))
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.006, 8, 20), new THREE.MeshBasicMaterial({ color: 0xffb020 }))
+  const shaft = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.03, 12), metal(0x1a1a1a, 0.35, 0.7)))
+  const head = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.012, 6), metal(0xd0d6dc, 0.25, 0.9)))
+  head.position.y = 0.02
+  const slot = shade(new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.006, 0.006), metal(0x0c0c0c)))
+  slot.position.y = 0.027
+  const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.08, 8), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }))
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.005, 8, 20), new THREE.MeshBasicMaterial({ color: 0xffb020 }))
   ring.rotation.x = Math.PI / 2
-  ring.position.y = 0.05
+  ring.position.y = 0.036
   ring.name = 'ring'
   group.add(shaft, head, slot, hit, ring)
   return group
 }
 
-export function makeWeapon(id: string) {
+function sawBlade(radius: number, teeth: number, material: THREE.Material) {
+  const shape = new THREE.Shape()
+  for (let index = 0; index <= teeth * 2; index += 1) {
+    const angle = (index / (teeth * 2)) * Math.PI * 2
+    const reach = index % 2 === 0 ? radius : radius * 0.84
+    const x = Math.cos(angle) * reach
+    const y = Math.sin(angle) * reach
+    if (index === 0) shape.moveTo(x, y)
+    else shape.lineTo(x, y)
+  }
+  const hole = new THREE.Path()
+  hole.absarc(0, 0, radius * 0.16, 0, Math.PI * 2, true)
+  shape.holes.push(hole)
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 0.006, bevelEnabled: false })
+  geometry.translate(0, 0, -0.003)
+  const blade = shade(new THREE.Mesh(geometry, material))
+  blade.name = 'spin'
+  return blade
+}
+
+function bladeShape(length: number, width: number) {
+  const shape = new THREE.Shape()
+  shape.moveTo(0, -width / 2)
+  shape.lineTo(length * 0.75, -width / 2)
+  shape.quadraticCurveTo(length * 0.95, -width * 0.3, length, width * 0.35)
+  shape.quadraticCurveTo(length * 0.7, width * 0.55, 0, width / 2)
+  shape.lineTo(0, -width / 2)
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 0.006, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 1 })
+  geometry.translate(0, 0, -0.003)
+  return geometry
+}
+
+function grip(length: number, color = 0x1d2127) {
   const group = new THREE.Group()
-  const steel = metal(0xc5ccd4, 0.32, 0.84)
-  if (id === 'saw' || id === 'blades') {
-    const disc = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.018, 24), metal(0xd0d5dc)))
-    disc.rotation.z = Math.PI / 2
-    const guard = block(0.06, 0.05, 0.05, metal(0x8a3030))
-    guard.position.x = -0.08
-    group.add(disc, guard)
-    if (id === 'blades') {
-      const second = disc.clone()
-      second.position.y = 0.05
-      group.add(second)
-    }
-  } else if (id === 'welder') {
-    const body = block(0.16, 0.06, 0.06, metal(0x4a555f))
-    const tip = shade(new THREE.Mesh(new THREE.SphereGeometry(0.025, 12, 10), new THREE.MeshStandardMaterial({ color: 0xfff1c9, emissive: 0xff7a18, emissiveIntensity: 0.9 })))
-    tip.position.x = 0.1
-    group.add(body, tip)
-  } else if (id === 'cannon' || id === 'slag') {
-    const tube = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.22, 16), id === 'slag' ? metal(0x6a5344) : steel))
-    tube.rotation.z = Math.PI / 2
-    group.add(tube)
-  } else if (id === 'drill' || id === 'spike') {
-    const bit = shade(new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.2, 12), steel))
-    bit.rotation.z = -Math.PI / 2
-    bit.position.x = 0.06
-    const chuck = block(0.06, 0.06, 0.06, metal(0x333))
-    chuck.position.x = -0.06
-    group.add(bit, chuck)
-  } else if (id === 'vent') {
-    const box = block(0.16, 0.08, 0.08, metal(0x5a4034))
-    const flame = shade(new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.05, 0.05), new THREE.MeshStandardMaterial({ color: 0xffb020, emissive: 0xff5a1f, emissiveIntensity: 0.8 })))
-    flame.position.x = 0.1
-    group.add(box, flame)
-  } else if (id === 'tesla') {
-    const body = block(0.1, 0.05, 0.05, metal(0x243043))
-    const left = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.12, 8), metal(0x9ad7ff)))
-    left.rotation.z = Math.PI / 2
-    left.position.set(0.08, 0.02, 0)
-    const right = left.clone()
-    right.position.y = -0.02
-    const glow = left.material as THREE.MeshStandardMaterial
-    glow.emissive = new THREE.Color(0x39c6ff)
-    glow.emissiveIntensity = 0.7
-    group.add(body, left, right)
-  } else if (id === 'hook') {
-    const arm = shade(new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.012, 8, 18, Math.PI), steel))
-    arm.rotation.y = Math.PI / 2
-    const handle = block(0.08, 0.04, 0.04, metal(0x333))
-    handle.position.x = -0.08
-    group.add(arm, handle)
-  } else if (id === 'hammer') {
-    const handle = block(0.16, 0.04, 0.04, plastic(0x4a3424))
-    const head = block(0.08, 0.1, 0.08, metal(0xded3a2, 0.3, 0.8))
-    head.position.x = 0.1
-    group.add(handle, head)
-  } else {
-    const fist = block(0.12, 0.08, 0.08, steel)
-    const piston = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 10), metal(0x888)))
-    piston.rotation.z = Math.PI / 2
-    piston.position.x = -0.08
-    group.add(fist, piston)
+  const handle = cylinder(0.018, 0.018, length, rubber(color), 12)
+  alongX(handle)
+  handle.position.x = -length / 2
+  group.add(handle)
+  for (let index = 0; index < 3; index += 1) {
+    const band = shade(new THREE.Mesh(new THREE.TorusGeometry(0.019, 0.004, 6, 14), metal(0x9aa3ad)))
+    band.rotation.y = Math.PI / 2
+    band.position.x = -length * (0.2 + index * 0.3)
+    group.add(band)
   }
   return group
 }
 
+export function makeWeapon(id: string) {
+  const group = new THREE.Group()
+  const steel = metal(0xcdd4dc, 0.24, 0.9)
+  const dark = metal(0x2c333c, 0.38, 0.75)
+  const amber = metal(0xffb020, 0.35, 0.55)
+  if (id === 'saw') {
+    const motor = cylinder(0.04, 0.04, 0.05, metal(0xb3342a, 0.35, 0.6))
+    alongZ(motor)
+    motor.position.set(0.02, 0, -0.035)
+    const arm = block(0.14, 0.04, 0.03, dark)
+    arm.position.set(0.02, 0, -0.03)
+    const blade = sawBlade(0.085, 18, steel)
+    blade.position.set(0.1, 0, 0)
+    const guard = shade(new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.01, 6, 20, Math.PI), amber))
+    guard.position.set(0.1, 0, -0.012)
+    guard.rotation.z = Math.PI * 0.15
+    const axle = cylinder(0.014, 0.014, 0.04, dark)
+    alongZ(axle)
+    axle.position.set(0.1, 0, -0.01)
+    group.add(motor, arm, blade, guard, axle)
+  } else if (id === 'blades') {
+    const hilt = block(0.06, 0.07, 0.04, dark)
+    const guard = block(0.012, 0.13, 0.05, amber)
+    guard.position.x = 0.03
+    group.add(hilt, guard, grip(0.08))
+    for (const side of [-1, 1]) {
+      const blade = shade(new THREE.Mesh(bladeShape(0.28, 0.04), steel))
+      blade.position.set(0.035, side * 0.032, 0)
+      blade.rotation.x = Math.PI / 2
+      group.add(blade)
+    }
+  } else if (id === 'welder') {
+    const body = cylinder(0.026, 0.03, 0.15, metal(0x2f5a7a, 0.35, 0.6))
+    alongX(body)
+    body.position.x = 0.03
+    const collar = cylinder(0.032, 0.032, 0.02, steel)
+    alongX(collar)
+    collar.position.x = 0.1
+    const neck = cylinder(0.012, 0.016, 0.08, metal(0xc0703a, 0.3, 0.9), 12)
+    neck.position.set(0.14, -0.012, 0)
+    neck.rotation.z = -Math.PI / 2 - 0.35
+    const tip = shade(new THREE.Mesh(new THREE.SphereGeometry(0.016, 12, 10), emissive(0xfff1c9, 0xff7a18, 1.4)))
+    tip.position.set(0.18, -0.028, 0)
+    tip.name = 'glow'
+    const tank = shade(new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.07, 4, 12), metal(0x3a8a5a, 0.4, 0.5)))
+    alongX(tank)
+    tank.position.set(0.0, -0.05, 0)
+    const hose = shade(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.04, -0.05, 0), new THREE.Vector3(-0.08, -0.02, 0), new THREE.Vector3(-0.05, 0.01, 0), new THREE.Vector3(-0.04, 0, 0),
+    ]), 12, 0.006, 6), rubber(0x1a1a1a)))
+    group.add(body, collar, neck, tip, tank, hose)
+  } else if (id === 'cannon' || id === 'slag') {
+    const rust = id === 'slag'
+    const barrelMaterial = rust ? metal(0x6a4a3a, 0.6, 0.55) : metal(0x7d8894, 0.3, 0.85)
+    const breech = block(0.08, 0.075, 0.075, dark)
+    const barrel = cylinder(rust ? 0.038 : 0.03, rust ? 0.045 : 0.036, 0.22, barrelMaterial, 20)
+    alongX(barrel)
+    barrel.position.x = 0.14
+    const muzzle = cylinder(rust ? 0.05 : 0.042, rust ? 0.05 : 0.042, 0.04, dark, 20)
+    alongX(muzzle)
+    muzzle.position.x = 0.26
+    const bore = new THREE.Mesh(new THREE.CircleGeometry(rust ? 0.032 : 0.024, 18), new THREE.MeshBasicMaterial({ color: 0x050505 }))
+    bore.rotation.y = Math.PI / 2
+    bore.position.x = 0.2805
+    group.add(breech, barrel, muzzle, bore)
+    for (const x of [0.08, 0.18]) {
+      const ring = shade(new THREE.Mesh(new THREE.TorusGeometry(rust ? 0.047 : 0.038, 0.006, 6, 20), amber))
+      ring.rotation.y = Math.PI / 2
+      ring.position.x = x
+      group.add(ring)
+    }
+    if (rust) {
+      const hopper = cylinder(0.05, 0.028, 0.07, metal(0x4a3a30, 0.6, 0.5), 14)
+      hopper.position.set(0.02, 0.07, 0)
+      group.add(hopper)
+      for (let index = 0; index < 5; index += 1) {
+        const chunk = shade(new THREE.Mesh(new THREE.IcosahedronGeometry(0.014, 0), emissive(0xffa040, 0xff4a10, 1.1)))
+        chunk.position.set(0.02 + Math.cos(index * 1.3) * 0.022, 0.105, Math.sin(index * 1.3) * 0.022)
+        group.add(chunk)
+      }
+    }
+  } else if (id === 'drill' || id === 'spike') {
+    if (id === 'drill') {
+      const motor = block(0.1, 0.08, 0.07, metal(0xf0b020, 0.4, 0.4))
+      const stripe = block(0.102, 0.02, 0.072, dark)
+      const chuck = cylinder(0.028, 0.034, 0.05, dark, 12)
+      alongX(chuck)
+      chuck.position.x = 0.075
+      const bit = cylinder(0.002, 0.026, 0.2, steel, 16)
+      alongX(bit)
+      bit.position.x = 0.2
+      const flute = new THREE.CatmullRomCurve3(Array.from({ length: 40 }, (_, index) => {
+        const t = index / 39
+        const r = 0.026 * (1 - t) + 0.002
+        return new THREE.Vector3(0.1 + t * 0.2, Math.cos(t * Math.PI * 8) * r, Math.sin(t * Math.PI * 8) * r)
+      }))
+      const helix = shade(new THREE.Mesh(new THREE.TubeGeometry(flute, 80, 0.005, 5), steel))
+      helix.name = 'spin'
+      group.add(motor, stripe, chuck, bit, helix)
+    } else {
+      for (const side of [-1, 1]) {
+        const rail = block(0.3, 0.014, 0.02, dark)
+        rail.position.set(0.12, side * 0.03, 0)
+        group.add(rail)
+      }
+      for (const x of [0.04, 0.12, 0.2]) {
+        const coil = shade(new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.008, 6, 18), metal(0xc0703a, 0.3, 0.9)))
+        coil.rotation.y = Math.PI / 2
+        coil.position.x = x
+        group.add(coil)
+      }
+      const needle = cylinder(0.001, 0.012, 0.28, emissive(0xbfefff, 0x39c6ff, 1.1), 10)
+      alongX(needle)
+      needle.position.x = 0.14
+      needle.name = 'glow'
+      const back = block(0.05, 0.09, 0.05, metal(0x243043))
+      back.position.x = -0.03
+      group.add(needle, back)
+    }
+  } else if (id === 'vent') {
+    for (const side of [-1, 1]) {
+      const tank = shade(new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.1, 4, 14), metal(0xb3342a, 0.35, 0.55)))
+      alongX(tank)
+      tank.position.set(0, side * 0.03, -0.01)
+      const band = shade(new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.005, 6, 16), amber))
+      band.rotation.y = Math.PI / 2
+      band.position.set(0, side * 0.03, -0.01)
+      group.add(tank, band)
+    }
+    const points = [new THREE.Vector2(0.012, 0), new THREE.Vector2(0.018, 0.04), new THREE.Vector2(0.03, 0.09), new THREE.Vector2(0.045, 0.12)]
+    const nozzle = shade(new THREE.Mesh(new THREE.LatheGeometry(points, 18), new THREE.MeshStandardMaterial({ color: 0x3a3430, roughness: 0.4, metalness: 0.8, side: THREE.DoubleSide })))
+    alongX(nozzle)
+    nozzle.position.x = 0.08
+    const flame = cylinder(0.001, 0.03, 0.07, emissive(0xffd070, 0xff5a10, 1.6), 12)
+    alongX(flame)
+    flame.position.x = 0.23
+    flame.name = 'glow'
+    group.add(nozzle, flame)
+  } else if (id === 'tesla') {
+    const base = block(0.07, 0.07, 0.07, metal(0x243043))
+    group.add(base)
+    for (let index = 0; index < 5; index += 1) {
+      const coil = shade(new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.007, 6, 18), metal(0xc0703a, 0.3, 0.9)))
+      coil.rotation.y = Math.PI / 2
+      coil.position.x = 0.05 + index * 0.018
+      group.add(coil)
+    }
+    const core = cylinder(0.018, 0.018, 0.1, dark, 10)
+    alongX(core)
+    core.position.x = 0.09
+    group.add(core)
+    for (const side of [-1, 1]) {
+      const prong = cylinder(0.006, 0.006, 0.12, steel, 8)
+      alongX(prong)
+      prong.position.set(0.19, side * 0.025, 0)
+      const ball = shade(new THREE.Mesh(new THREE.SphereGeometry(0.014, 12, 10), emissive(0xbfefff, 0x39c6ff, 1.3)))
+      ball.position.set(0.255, side * 0.025, 0)
+      ball.name = 'glow'
+      group.add(prong, ball)
+    }
+  } else if (id === 'hook') {
+    const arm = cylinder(0.014, 0.014, 0.12, dark, 10)
+    alongX(arm)
+    arm.position.x = 0.04
+    const magnet = shade(new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.022, 10, 24, Math.PI), metal(0xc8302a, 0.35, 0.4)))
+    magnet.rotation.z = -Math.PI / 2
+    magnet.position.x = 0.12
+    group.add(arm, magnet)
+    for (const side of [-1, 1]) {
+      const tip = cylinder(0.023, 0.023, 0.03, steel, 14)
+      alongX(tip)
+      tip.position.set(0.135, side * 0.055, 0)
+      group.add(tip)
+    }
+  } else if (id === 'hammer') {
+    group.add(grip(0.1, 0x3a2a1e))
+    const shaft = cylinder(0.014, 0.014, 0.16, metal(0x4a3424, 0.6, 0.2), 10)
+    alongX(shaft)
+    shaft.position.x = 0.08
+    const head = block(0.09, 0.13, 0.08, metal(0xe6c35c, 0.25, 0.9))
+    head.position.x = 0.19
+    const face = cylinder(0.034, 0.034, 0.02, steel, 18)
+    face.position.set(0.19, 0.072, 0)
+    const spike = cylinder(0.002, 0.03, 0.06, steel, 6)
+    spike.position.set(0.19, -0.095, 0)
+    spike.rotation.z = Math.PI
+    group.add(shaft, head, face, spike)
+  } else {
+    const housing = cylinder(0.034, 0.034, 0.1, dark, 16)
+    alongX(housing)
+    const rod = cylinder(0.014, 0.014, 0.08, steel, 12)
+    alongX(rod)
+    rod.position.x = 0.08
+    const fist = block(0.08, 0.1, 0.09, metal(0xaab3bd, 0.3, 0.85))
+    fist.position.x = 0.15
+    group.add(housing, rod, fist)
+    for (let index = 0; index < 4; index += 1) {
+      const knuckle = block(0.03, 0.022, 0.02, steel)
+      knuckle.position.set(0.195, 0.034 - index * 0.023, 0.03)
+      group.add(knuckle)
+    }
+    const thumb = block(0.05, 0.026, 0.026, steel)
+    thumb.position.set(0.15, -0.035, 0.05)
+    const stripe = block(0.082, 0.014, 0.092, amber)
+    stripe.position.set(0.15, 0.04, 0)
+    group.add(thumb, stripe)
+  }
+  return group
+}
+
+function makeShroud(width: number, depth: number, color: number) {
+  const shroud = block(width, 0.04, depth, plastic(0x1b1f25, 0.4))
+  const stripe = block(width * 0.96, 0.006, 0.012, plastic(color, 0.35))
+  stripe.position.set(0, 0.021, depth / 2 - 0.012)
+  shroud.add(stripe)
+  return shroud
+}
+
 export function makeGpu(id: string) {
   const group = new THREE.Group()
-  const shroud = id === 'crown-gpu' ? 0xe6c35c : id === 'coil-gpu' ? 0x2f8f98 : 0x2a3138
-  const pcb = shade(new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.02, 0.12), plastic(0x1d6a42)))
-  const cover = block(0.24, 0.045, 0.1, plastic(shroud))
-  cover.position.y = 0.02
-  const fan = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.012, 18), metal(0x151515)))
-  fan.position.set(0.02, 0.046, 0)
-  const fingers = shade(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.012, 0.09), metal(0xe6c36a, 0.3, 0.85)))
-  fingers.position.set(-0.15, -0.004, 0)
-  group.add(pcb, cover, fan, fingers)
+  const accent = id === 'crown-gpu' ? 0xe6c35c : id === 'coil-gpu' ? 0x2fb8c4 : 0x9aa3ad
+  const pcb = shade(new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.01, 0.12), plastic(0x1d5a3a, 0.6)))
+  const back = block(0.27, 0.006, 0.12, metal(0x2a3038, 0.35, 0.8))
+  back.position.y = -0.008
+  const shroud = makeShroud(0.26, 0.115, accent)
+  shroud.position.y = 0.026
+  group.add(pcb, back, shroud)
+  const fans = id === 'junk-gpu' ? [0] : [-0.062, 0.062]
+  for (const x of fans) {
+    const fan = makeFan(0.045, 0x15181c, 0x30353c)
+    fan.rotation.x = -Math.PI / 2
+    fan.position.set(x, 0.048, 0)
+    group.add(fan)
+  }
+  const fingers = shade(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.006, 0.02), metal(0xe2bd5a, 0.25, 0.95)))
+  fingers.position.set(-0.04, -0.002, -0.068)
+  const port = block(0.03, 0.02, 0.016, plastic(0x111111))
+  port.position.set(0.11, 0.05, -0.05)
+  const bracket = block(0.008, 0.06, 0.12, metal(0xb7bec6, 0.3, 0.85))
+  bracket.position.set(-0.139, 0.025, 0)
+  group.add(fingers, port, bracket)
   return group
+}
+
+function cartLabel(id: string, color: number) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 112
+  const context = canvas.getContext('2d')
+  if (!context) return null
+  const hex = `#${color.toString(16).padStart(6, '0')}`
+  const gradient = context.createLinearGradient(0, 0, 0, 112)
+  gradient.addColorStop(0, hex)
+  gradient.addColorStop(1, '#14181e')
+  context.fillStyle = gradient
+  context.fillRect(0, 0, 128, 112)
+  context.fillStyle = '#f4f1ea'
+  context.font = '700 22px sans-serif'
+  context.textAlign = 'center'
+  catalog(id).name.toUpperCase().split(' ').forEach((word, index) => context.fillText(word, 64, 44 + index * 26))
+  context.fillStyle = 'rgba(255,255,255,0.6)'
+  context.fillRect(18, 92, 92, 4)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
 }
 
 export function makeOs(id: string) {
   const group = new THREE.Group()
-  const body = block(0.1, 0.15, 0.025, plastic(OS[id] ?? 0x888))
-  const label = shade(new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 0.006), plastic(0xf4f1ea)))
-  label.position.set(0, 0.02, 0.014)
-  const pins = shade(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.025, 0.016), metal(0xd4af37, 0.3, 0.86)))
-  pins.position.set(0, -0.085, 0)
-  group.add(body, label, pins)
+  const color = OS[id] ?? 0x888888
+  const body = block(0.1, 0.13, 0.022, plastic(0x2a2e34, 0.45))
+  group.add(body)
+  for (let index = 0; index < 4; index += 1) {
+    const ridge = block(0.08, 0.004, 0.024, plastic(0x3a3f46))
+    ridge.position.y = 0.05 - index * 0.007
+    group.add(ridge)
+  }
+  const map = cartLabel(id, color)
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.082, 0.072), map ? new THREE.MeshStandardMaterial({ map, roughness: 0.4 }) : plastic(color))
+  label.position.set(0, -0.01, 0.0115)
+  group.add(label)
+  const pins = shade(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.016, 0.012), metal(0xe2bd5a, 0.25, 0.95)))
+  pins.position.set(0, -0.072, 0)
+  group.add(pins)
   return group
 }
 
 export function makePlate(bit: number, color: number) {
-  const material = metal(color, 0.38, 0.62)
-  if (bit === 8) return block(0.32, 0.05, 0.28, material)
-  if (bit === 1) return block(0.42, 0.5, 0.03, material)
-  return block(0.04, 0.42, 0.26, material)
+  const shell = metal(color, 0.32, 0.72)
+  const trim = metal(0x2a3038, 0.4, 0.7)
+  const group = new THREE.Group()
+  if (bit === 1) {
+    for (const [w, h, x, y] of [[0.34, 0.04, 0, 0.15], [0.34, 0.04, 0, -0.15], [0.04, 0.34, 0.15, 0], [0.04, 0.34, -0.15, 0]] as const) {
+      const bar = block(w, h, 0.03, shell)
+      bar.position.set(x, y, 0)
+      group.add(bar)
+    }
+    const glass = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.27, 0.27),
+      new THREE.MeshStandardMaterial({ color: 0x9fdcff, transparent: true, opacity: 0.16, roughness: 0.05, metalness: 0.1, depthWrite: false }),
+    )
+    glass.position.z = 0.004
+    group.add(glass)
+    for (const x of [-0.15, 0.15]) {
+      for (const y of [-0.15, 0.15]) {
+        const bolt = cylinder(0.011, 0.011, 0.01, trim, 6)
+        alongZ(bolt)
+        bolt.position.set(x, y, 0.018)
+        group.add(bolt)
+      }
+    }
+    return group
+  }
+  if (bit === 8) {
+    const crest = new THREE.Shape()
+    crest.moveTo(-0.16, 0)
+    crest.quadraticCurveTo(-0.12, 0.09, 0.05, 0.1)
+    crest.quadraticCurveTo(0.16, 0.08, 0.2, 0)
+    crest.lineTo(-0.16, 0)
+    const geometry = new THREE.ExtrudeGeometry(crest, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 2 })
+    geometry.translate(0, 0, -0.025)
+    const fin = shade(new THREE.Mesh(geometry, shell))
+    fin.rotation.y = -Math.PI / 2
+    const brow = block(0.42, 0.035, 0.06, shell)
+    brow.position.set(0, -0.01, 0.17)
+    const stripe = block(0.054, 0.012, 0.3, trim)
+    stripe.position.set(0, 0.012, 0.02)
+    group.add(fin, brow, stripe)
+    return group
+  }
+  const side = bit === 2 ? 1 : -1
+  const pad = shade(new THREE.Mesh(new THREE.SphereGeometry(0.12, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.42), shell))
+  pad.scale.set(1, 0.75, 1.1)
+  const rim = shade(new THREE.Mesh(new THREE.TorusGeometry(0.089, 0.012, 8, 24), trim))
+  rim.rotation.x = Math.PI / 2
+  rim.position.y = 0.05
+  rim.scale.set(1, 1.1, 1)
+  const stud = cylinder(0.014, 0.014, 0.02, trim, 8)
+  stud.position.set(side * 0.04, 0.09, 0)
+  group.add(pad, rim, stud)
+  return group
+}
+
+export function makeBayCover() {
+  const group = new THREE.Group()
+  const panel = block(0.28, 0.2, 0.02, metal(0x5c6770, 0.4, 0.75))
+  group.add(panel)
+  for (let index = 0; index < 5; index += 1) {
+    const slot = block(0.2, 0.012, 0.006, metal(0x1a1e24))
+    slot.position.set(0, -0.06 + index * 0.03, 0.011)
+    group.add(slot)
+  }
+  return group
+}
+
+export function makePsu() {
+  const group = new THREE.Group()
+  const box = block(0.14, 0.1, 0.08, metal(0x23282e, 0.4, 0.7))
+  const grill = new THREE.Mesh(new THREE.CircleGeometry(0.032, 18), metal(0x0f1114))
+  grill.position.z = -0.041
+  grill.rotation.y = Math.PI
+  const socket = block(0.03, 0.02, 0.02, plastic(0x111111))
+  socket.position.set(0.04, 0.055, -0.02)
+  const sticker = block(0.05, 0.03, 0.002, plastic(0xffb020))
+  sticker.position.set(-0.035, 0.02, 0.041)
+  group.add(box, grill, socket, sticker)
+  return group
 }
 
 export function makePlug() {
   const group = new THREE.Group()
-  const body = block(0.07, 0.045, 0.09, plastic(0x161616))
-  const pins = shade(new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.02, 0.02), metal(0xe8c56a, 0.28, 0.9)))
-  pins.position.z = 0.05
-  group.add(body, pins)
+  const body = block(0.05, 0.035, 0.07, plastic(0x161616))
+  const clip = block(0.02, 0.01, 0.03, plastic(0x2a2a2a))
+  clip.position.set(0, 0.022, 0)
+  const pins = shade(new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.016, 0.016), metal(0xe8c56a, 0.28, 0.9)))
+  pins.position.z = 0.042
+  group.add(body, clip, pins)
   return group
 }
 
 export function makeCable(from: THREE.Vector3, to: THREE.Vector3) {
   const mid = from.clone().lerp(to, 0.5)
-  mid.y -= 0.1 + from.distanceTo(to) * 0.08
+  mid.y -= 0.06 + from.distanceTo(to) * 0.1
   const curve = new THREE.CatmullRomCurve3([from.clone(), mid, to.clone()])
-  const geometry = new THREE.TubeGeometry(curve, 20, 0.012, 6, false)
+  const geometry = new THREE.TubeGeometry(curve, 24, 0.009, 6, false)
   return shade(new THREE.Mesh(geometry, rubber(0x1a1a1a)))
 }
 
-export function hardpointLocal(index: number) {
-  const fixed = [
-    new THREE.Vector3(0.56, 0.5, 0.1),
-    new THREE.Vector3(0.42, 0.9, 0.06),
-    new THREE.Vector3(-0.56, 0.5, 0.1),
-    new THREE.Vector3(-0.42, 0.9, 0.06),
-  ]
-  if (index < fixed.length) return fixed[index].clone()
-  const angle = (index / 8) * Math.PI * 2 - Math.PI / 2
-  return new THREE.Vector3(Math.cos(angle) * 0.5, 0.72, Math.sin(angle) * 0.32)
-}
-
-function wear(material: THREE.MeshStandardMaterial, durability: number) {
+export function wear(material: THREE.MeshStandardMaterial, durability: number) {
   if (durability >= 100) return material
   const damage = 1 - durability / 100
   material.color.lerp(new THREE.Color(durability <= 0 ? 0x1a120e : 0x6a3a28), damage * 0.75)
@@ -297,212 +738,13 @@ function wear(material: THREE.MeshStandardMaterial, durability: number) {
   return material
 }
 
-function paintOwned(root: THREE.Object3D, durability: number) {
+export function paintOwned(root: THREE.Object3D, durability: number) {
   root.traverse((child) => {
     const mesh = child as THREE.Mesh
     if (!mesh.isMesh) return
     const material = mesh.material
     if (material instanceof THREE.MeshStandardMaterial) wear(material, durability)
   })
-}
-
-function anchor(parent: THREE.Object3D, name: string, x: number, y: number, z: number) {
-  const node = new THREE.Object3D()
-  node.name = name
-  node.position.set(x, y, z)
-  parent.add(node)
-  return node
-}
-
-export function makeRobot(parts: OwnedPart[], assembly: Assembly) {
-  const group = new THREE.Group()
-  group.name = 'rivet'
-  const frame = metal(0x4a5562, 0.42, 0.72)
-  const dark = metal(0x2a313a, 0.48, 0.64)
-
-  const pelvis = block(0.34, 0.1, 0.2, frame)
-  pelvis.position.set(0, 0.34, 0)
-  group.add(pelvis)
-  for (const side of [-1, 1]) {
-    const strut = block(0.07, 0.2, 0.07, dark)
-    strut.position.set(side * 0.12, 0.2, 0)
-    group.add(strut)
-  }
-
-  const back = block(0.48, 0.56, 0.045, dark)
-  back.position.set(0, 0.7, -0.13)
-  const railTop = block(0.5, 0.045, 0.28, frame)
-  railTop.position.set(0, 0.96, 0)
-  const railBottom = block(0.5, 0.045, 0.28, frame)
-  railBottom.position.set(0, 0.44, 0)
-  const sideL = block(0.045, 0.52, 0.26, frame)
-  sideL.position.set(-0.24, 0.7, 0)
-  const sideR = block(0.045, 0.52, 0.26, frame)
-  sideR.position.set(0.24, 0.7, 0)
-  const board = shade(new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.4, 0.02), plastic(0x1a4a32)))
-  const boardMat = board.material as THREE.MeshStandardMaterial
-  boardMat.emissive = new THREE.Color(0x0e3a24)
-  boardMat.emissiveIntensity = 0.55
-  board.position.set(0, 0.7, -0.02)
-  for (let index = 0; index < 5; index += 1) {
-    const trace = shade(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.006, 0.004), metal(0xd7b25a, 0.35, 0.6)))
-    trace.position.set(0, 0.56 + index * 0.06, -0.008)
-    group.add(trace)
-  }
-  group.add(back, railTop, railBottom, sideL, sideR, board)
-
-  const head = block(0.28, 0.22, 0.24, frame)
-  head.position.set(0, 1.16, 0)
-  const visorMat = new THREE.MeshStandardMaterial({ color: 0x10151c, emissive: 0x071018, emissiveIntensity: 0.4, roughness: 0.25, metalness: 0.4 })
-  const visor = shade(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.055, 0.02), visorMat))
-  visor.name = 'visor'
-  visor.position.set(0, 1.17, 0.125)
-  group.add(head, visor)
-
-  for (const side of [-1, 1]) {
-    const shoulder = block(0.12, 0.12, 0.12, metal(0x68727c))
-    shoulder.position.set(side * 0.34, 0.9, 0)
-    const upper = block(0.09, 0.22, 0.09, dark)
-    upper.position.set(side * 0.4, 0.74, 0.02)
-    const forearm = block(0.08, 0.18, 0.08, metal(0x3a444e))
-    forearm.position.set(side * 0.48, 0.56, 0.06)
-    const hand = block(0.1, 0.08, 0.1, metal(0x8b949e))
-    hand.position.set(side * 0.54, 0.46, 0.1)
-    group.add(shoulder, upper, forearm, hand)
-  }
-
-  const owned = (uid: string | null) => parts.find((item) => item.uid === uid) ?? null
-  const processor = owned(assembly.processorUid)
-  if (processor) {
-    const cpu = makeCpu(processor.id, assembly.paste >= 100)
-    cpu.position.set(0, 0.74, 0.08)
-    cpu.name = 'cpu'
-    tag(cpu, { role: 'processor', uid: processor.uid, label: catalog(processor.id).name })
-    paintOwned(cpu, processor.durability)
-    group.add(cpu)
-    if (assembly.paste < 100) {
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.18), metal(0xb7bec6, 0.4, 0.5))
-      plane.position.set(0, 0.74, 0.12)
-      plane.name = 'paste'
-      tag(plane, { paint: true })
-      group.add(plane)
-    }
-  }
-  if (assembly.cooled && processor) {
-    const cooler = makeCooler('out')
-    cooler.position.set(0, 0.74, 0.2)
-    cooler.scale.setScalar(0.85)
-    cooler.name = 'cooler-mesh'
-    tag(cooler, { role: 'processor', uid: processor.uid, label: catalog(processor.id).name })
-    group.add(cooler)
-  }
-
-  const wheels = owned(assembly.wheelUid)
-  if (wheels) {
-    const tier = catalog(wheels.id).wheel || 1
-    const set = makeWheels(tier)
-    set.position.y = (set.userData.wheelRadius as number) || 0.09
-    set.name = 'wheels'
-    tag(set, { role: 'wheels', uid: wheels.uid, label: catalog(wheels.id).name })
-    paintOwned(set, wheels.durability)
-    if (!assembly.wheelsMounted) {
-      const radius = set.userData.wheelRadius as number
-      ;[-0.22, 0.22].forEach((x, index) => {
-        const screw = makeScrew()
-        screw.position.set(x, radius + 0.02, 0)
-        screw.name = `screw-${index}`
-        tag(screw, { screw: index })
-        set.add(screw)
-      })
-    }
-    group.add(set)
-  } else {
-    for (const side of [-1, 1]) {
-      const foot = block(0.12, 0.05, 0.16, dark)
-      foot.position.set(side * 0.12, 0.03, 0.02)
-      group.add(foot)
-    }
-  }
-
-  assembly.weaponUids.forEach((uid, index) => {
-    const part = owned(uid)
-    if (!part) return
-    const weapon = makeWeapon(part.id)
-    const spot = hardpointLocal(index)
-    weapon.position.copy(spot)
-    if (spot.x < 0) weapon.rotation.y = Math.PI
-    weapon.name = `weapon-${index}`
-    tag(weapon, { role: 'weapon', uid, label: catalog(part.id).name })
-    paintOwned(weapon, part.durability)
-    group.add(weapon)
-  })
-
-  const gpu = owned(assembly.gpuUid)
-  if (gpu) {
-    const card = makeGpu(gpu.id)
-    card.position.set(-0.34, 0.66, 0.02)
-    card.rotation.z = Math.PI / 2
-    card.name = 'gpu'
-    tag(card, { role: 'gpu', uid: gpu.uid, label: catalog(gpu.id).name })
-    paintOwned(card, gpu.durability)
-    group.add(card)
-  }
-  if (assembly.gpuSkipped) {
-    const cover = block(0.08, 0.2, 0.16, metal(0x5c6770))
-    cover.position.set(-0.3, 0.66, 0.02)
-    group.add(cover)
-  }
-
-  const os = owned(assembly.osUid)
-  if (os) {
-    const cart = makeOs(os.id)
-    cart.position.set(0.02, 1.16, 0.02)
-    cart.scale.setScalar(0.7)
-    cart.name = 'os'
-    tag(cart, { role: 'os', uid: os.uid, label: catalog(os.id).name })
-    paintOwned(cart, os.durability)
-    group.add(cart)
-    if (assembly.osInstalled) {
-      const level = catalog(os.id).visor
-      visorMat.emissive = new THREE.Color(level >= 4 ? 0xffb020 : 0x39e1ff)
-      visorMat.emissiveIntensity = 0.9
-    }
-  }
-
-  const shell = owned(assembly.materialUid)
-  if (shell && assembly.covered) {
-    const color = shellColor(shell.id)
-    const plates: [number, number, number, number, number][] = [
-      [1, 0, 0.72, 0.2, 0],
-      [2, -0.3, 0.74, 0.02, 0],
-      [4, 0.3, 0.74, 0.02, 0],
-      [8, 0, 1.29, 0, 0],
-    ]
-    for (const [bit, x, y, z] of plates) {
-      if ((assembly.covered & bit) === 0) continue
-      const plate = makePlate(bit, color)
-      plate.position.set(x, y, z)
-      if (bit === 1) plate.name = 'shell'
-      tag(plate, { role: 'material', uid: shell.uid, label: catalog(shell.id).name })
-      paintOwned(plate, shell.durability)
-      group.add(plate)
-    }
-  }
-
-  anchor(group, 'processor', 0, 0.74, 0.28)
-  anchor(group, 'cooler', 0, 0.74, 0.24)
-  anchor(group, 'axle', 0, 0.1, 0.08)
-  const nextWeapon = hardpointLocal(assembly.weaponUids.length)
-  anchor(group, 'weapon', nextWeapon.x, nextWeapon.y, nextWeapon.z)
-  anchor(group, 'gpu', -0.34, 0.66, 0.08)
-  anchor(group, 'gpu-port', -0.34, 0.78, 0.02)
-  anchor(group, 'psu', 0.18, 0.62, -0.16)
-  anchor(group, 'os', 0.02, 1.16, 0.12)
-  anchor(group, 'plate-1', 0, 0.72, 0.24)
-  anchor(group, 'plate-2', -0.34, 0.74, 0.04)
-  anchor(group, 'plate-4', 0.34, 0.74, 0.04)
-  anchor(group, 'plate-8', 0, 1.32, 0.02)
-  return group
 }
 
 export function trayMesh(drag: string, partId?: string, bit?: number) {
@@ -513,7 +755,8 @@ export function trayMesh(drag: string, partId?: string, bit?: number) {
   if (drag === 'gpu' || drag === 'gpu-card') return makeGpu(partId ?? 'junk-gpu')
   if (drag === 'os') return makeOs(partId ?? 'bare-os')
   if (drag === 'plate') return makePlate(bit ?? 1, shellColor(partId))
-  if (drag === 'cover') return makePlate(1, 0x66717c)
+  if (drag === 'shell') return makePlate(1, shellColor(partId))
+  if (drag === 'cover') return makeBayCover()
   if (drag === 'cable') return makePlug()
   return makeCpu('scrap-chip', false)
 }

@@ -122,7 +122,7 @@ export function RepairBench({
       />
       <aside className="repair-roll">
         <h2>Repair bench</h2>
-        <p>Pull a worn part off Rivet and do the job on the mat. A dead part goes in the scrap bin.</p>
+        <p>Pull a worn part off Rivet and do the job on the mat. A dead part goes in the spares bin.</p>
         <ul>
           {installed.map((part) => {
             const item = catalog(part.id)
@@ -181,7 +181,7 @@ function hotFor(interact: Interact): HotSocket[] {
 }
 
 function describe(partId: string | null, kind: string | null, phase: number, stroke: number, cost: number) {
-  if (!partId || !kind) return { title: 'Parts on the chassis', body: 'Grab a worn part and drop it on the blue mat. Dead parts drop in the scrap bin. The price is half the part, scaled by the damage.' }
+  if (!partId || !kind) return { title: 'Parts on the chassis', body: 'Grab a worn part and drop it on the blue mat. Dead parts drop in the spares bin. The price is half the part, scaled by the damage.' }
   const name = catalog(partId).name
   const price = cost > 0 ? ` This costs ${cost}.` : ''
   if (kind === 'processor' && phase === 0) return { title: `Scrub ${name}`, body: `Rub the dried paste off the cap.${price}` }

@@ -105,7 +105,7 @@ export function Battle({
     const stage = new BattleStage(canvas, 'battle')
     stageRef.current = stage
     void stage.setFighter('enemy', enemyLook(level.kind, level.paint))
-    void stage.setFighter('player', playerLook(parts, assembly, weapons[0]?.part.id ?? null))
+    void stage.setFighter('player', playerLook(parts, assembly))
     void (async () => {
       await wait(500)
       await say(`${enemy.name} wants to fight!`)
