@@ -505,6 +505,14 @@ h3 { margin: 0; font-size: 18px; line-height: 1.2; }
 .cmd.fight { background: #d8452a; }
 .cmd.defend { background: #2f8fb0; }
 .cmd.item { background: #3a9e5a; }
+.overclock-toggle { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 40px; font-weight: 700; color: #ffd9b0; background: #2a1f18; border: 2px solid #7a3d12; border-radius: 10px; }
+.overclock-toggle:hover:not(:disabled) { filter: brightness(1.2); }
+.overclock-toggle.on, .overclock-toggle.on:disabled { opacity: 1; cursor: default; color: #fff; background: linear-gradient(90deg, #a8400f, #e0701a); border-color: #ffb020; box-shadow: 0 0 14px rgba(255, 122, 26, 0.6); }
+.oc-switch { position: relative; width: 38px; height: 20px; border-radius: 999px; background: #4a3a30; border: 2px solid #7a3d12; }
+.oc-switch i { position: absolute; top: 1px; left: 1px; width: 14px; height: 14px; border-radius: 50%; background: #c9b8a6; transition: left 0.2s; }
+.overclock-toggle.on .oc-switch { background: #ffb020; border-color: #fff3; }
+.overclock-toggle.on .oc-switch i { left: 19px; background: #fff; }
+.oc-tag { float: left; padding: 0 6px; font-size: 14px; color: #fff; background: #e0701a; border-radius: 6px; }
 .battle-canvas.knockable { cursor: pointer; }
 .move.bag { background: #55606c; }
 .move.bag.rare { background: #3a63a8; }

@@ -110,7 +110,7 @@ function App() {
 
   function endBattle(outcome: BattleOutcome) {
     if (!match) return
-    setSave((prev) => applyFightEnd(prev, { win: outcome.win, reward: match.reward, hitsTaken: outcome.hitsTaken, firedUids: outcome.firedUids }))
+    setSave((prev) => applyFightEnd(prev, { win: outcome.win, reward: match.reward, hitsTaken: outcome.hitsTaken, firedUids: outcome.firedUids, overclocked: outcome.overclocked }))
   }
 
   function askReset() {

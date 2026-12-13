@@ -446,11 +446,11 @@ export function unequip(assembly: Assembly, uid: string): Assembly {
   }
 }
 
-export function applyWear<T extends Bench>(save: T, hitsTaken: number, firedUids: string[]): T {
+export function applyWear<T extends Bench>(save: T, hitsTaken: number, firedUids: string[], rate = 1): T {
   const loss = new Map<string, number>()
   const add = (uid: string | null, amount: number) => {
     if (!uid || amount <= 0) return
-    loss.set(uid, (loss.get(uid) ?? 0) + amount)
+    loss.set(uid, (loss.get(uid) ?? 0) + amount * rate)
   }
   add(save.assembly.processorUid, 4)
   add(save.assembly.wheelUid, 6)

@@ -134,9 +134,9 @@ export function currentOpponent(nextLevel: number): {
 
 export function applyFightEnd(
   save: Save,
-  outcome: { win: boolean; reward: number; hitsTaken: number; firedUids: string[] },
+  outcome: { win: boolean; reward: number; hitsTaken: number; firedUids: string[]; overclocked?: boolean },
 ): Save {
-  const worn = applyWear(save, outcome.hitsTaken, outcome.firedUids)
+  const worn = applyWear(save, outcome.hitsTaken, outcome.firedUids, outcome.overclocked ? 2 : 1)
   if (!outcome.win) return worn
   const rematch = worn.nextLevel >= LEVELS.length
   return {
@@ -197,9 +197,9 @@ function chooseWeapon(
   return weapons[Math.floor(rng() * weapons.length)]
 }
 
-function weaponDamage(part: CatalogPart, armor: number, bonus: number, rng: () => number): { damage: number; notes: string[] } {
+function weaponDamage(part: CatalogPart, armor: number, bonus: number, rng: () => number, scale = 1): { damage: number; notes: string[] } {
   const style = part.style
-  const power = part.power + bonus
+  const power = Math.round((part.power + bonus) * scale)
   const notes: string[] = []
   if (style === 'rapid') {
     const hits = Math.max(2, part.hits)
@@ -231,6 +231,7 @@ export type BattleState = {
   guardStreak: number
   guarding: boolean
   enemyStunned: boolean
+  overclocked: boolean
 }
 
 export const ENEMY_MOVES: Record<Exclude<RobotKind, 'player'>, string> = {
@@ -256,6 +257,7 @@ export function startBattle(player: Fighter, enemy: Fighter): BattleState {
     guardStreak: 0,
     guarding: false,
     enemyStunned: false,
+    overclocked: false,
   }
 }
 
@@ -286,7 +288,7 @@ function playerStrike(
       line: `${enemy.name} dodges ${name}.`,
     }
   }
-  const strike = weaponDamage(weapon.part, state.enemyArmor, powerBonus + state.powerBoost, rng)
+  const strike = weaponDamage(weapon.part, state.enemyArmor, powerBonus + state.powerBoost, rng, state.overclocked ? OVERCLOCK : 1)
   state.enemyHp = Math.max(0, state.enemyHp - strike.damage)
   if (weapon.part.style === 'shred') state.enemyArmor = Math.max(0, state.enemyArmor - 2)
   if (weapon.part.style === 'shock') state.enemySpeed = Math.max(0, state.enemySpeed - 2)
@@ -362,6 +364,20 @@ function useItem(state: BattleState, player: Fighter, enemy: Fighter, id: string
   }
 }
 
+export const OVERCLOCK = 1.5
+
+export function boosted(player: Fighter, on: boolean): Fighter {
+  if (!on) return player
+  const up = (value: number) => Math.round(value * OVERCLOCK)
+  return { ...player, hp: up(player.hp), power: up(player.power), armor: up(player.armor), speed: up(player.speed), intellect: up(player.intellect) }
+}
+
+export function overclock(previous: BattleState, player: Fighter): BattleState {
+  if (previous.overclocked) return previous
+  const max = boosted(player, true).hp
+  return { ...previous, firedUids: [...previous.firedUids], overclocked: true, playerHp: Math.min(max, Math.round(previous.playerHp * OVERCLOCK)) }
+}
+
 export function playRound(
   previous: BattleState,
   player: Fighter,
@@ -372,6 +388,7 @@ export function playRound(
 ): { state: BattleState; actions: Action[] } {
   const state = { ...previous, firedUids: [...previous.firedUids] }
   const actions: Action[] = []
+  player = boosted(player, state.overclocked)
   state.guarding = move.kind === 'defend'
   state.guardStreak = state.guarding ? state.guardStreak + 1 : 0
   if (move.kind === 'defend') {

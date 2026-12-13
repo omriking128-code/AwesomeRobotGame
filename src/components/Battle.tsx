@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ENEMY_MOVES,
+  boosted,
+  overclock,
   playRound,
   startBattle,
   type Action,
@@ -12,7 +14,7 @@ import {
 import { ITEMS, RARITY_COLOR, RARITY_LABEL, item, rollChest } from '../items'
 import { ItemIcon } from '../pixel'
 import type { CatalogPart, DamageStyle } from '../parts'
-import { playDodge, playDown, playHit, playLose, playWin } from '../sound'
+import { playBoot, playDodge, playDown, playHit, playLose, playWin } from '../sound'
 import { BattleStage } from '../workbench/battle'
 import { enemyLook, playerLook } from '../workbench/looks'
 import type { Assembly, OwnedPart } from '../parts'
@@ -20,7 +22,7 @@ import { PartIcon } from '../pixel'
 
 type Weapon = { uid: string; part: CatalogPart }
 
-export type BattleOutcome = { win: boolean; hitsTaken: number; firedUids: string[] }
+export type BattleOutcome = { win: boolean; hitsTaken: number; firedUids: string[]; overclocked: boolean }
 
 const STYLE_LABEL: Record<DamageStyle, string> = {
   impact: 'Impact',
@@ -96,6 +98,8 @@ export function Battle({
   const [shown, setShown] = useState(0)
   const [focus, setFocus] = useState(0)
   const [won, setWon] = useState<boolean | null>(null)
+  const [overclocked, setOverclocked] = useState(false)
+  const maxHp = boosted(player, overclocked).hp
   const [knocks, setKnocks] = useState(0)
   const [prize, setPrize] = useState<string | null>(null)
   const [itemFocus, setItemFocus] = useState<string | null>(null)
@@ -260,7 +264,7 @@ export function Battle({
     if (win) stage.cheer('player')
     else stage.cheer('enemy')
     const state = stateRef.current
-    onEnd({ win, hitsTaken: state.hitsTaken, firedUids: state.firedUids })
+    onEnd({ win, hitsTaken: state.hitsTaken, firedUids: state.firedUids, overclocked: state.overclocked })
     if (!mutedRef.current) {
       if (win) playWin()
       else playLose()
@@ -296,12 +300,28 @@ export function Battle({
     setMenu('over')
   }
 
+  async function boost() {
+    const stage = stageRef.current
+    if (!stage || busy.current || stateRef.current.overclocked) return
+    busy.current = true
+    setMenu('busy')
+    stateRef.current = overclock(stateRef.current, player)
+    setOverclocked(true)
+    if (!mutedRef.current) playBoot()
+    stage.overclock()
+    setHp((current) => ({ ...current, player: stateRef.current.playerHp }))
+    await say('Rivet is overclocked! All stats ×1.5!', 300)
+    await say('Its parts will wear twice as fast this fight.', 400)
+    busy.current = false
+    prompt()
+  }
+
   async function run() {
     if (ended.current || busy.current) return
     ended.current = true
     setMenu('busy')
     const state = stateRef.current
-    onEnd({ win: false, hitsTaken: state.hitsTaken, firedUids: state.firedUids })
+    onEnd({ win: false, hitsTaken: state.hitsTaken, firedUids: state.firedUids, overclocked: state.overclocked })
     await say('Rivet got away safely. No money this time.')
     setWon(false)
     setMenu('over')
@@ -333,8 +353,8 @@ export function Battle({
         </div>
         <div className="hud-box mine" data-testid="player-hud">
           <div className="hud-name"><strong>Rivet</strong><span>Lv{rivetLevel}</span></div>
-          <div className="hud-bar"><em>HP</em><span><i className={tone(hp.player, player.hp)} style={{ width: `${pct(hp.player, player.hp)}%` }} /></span></div>
-          <p className="hud-hp" data-testid="player-hp">{Math.max(0, hp.player)} / {player.hp}</p>
+          <div className="hud-bar"><em>HP</em><span><i className={tone(hp.player, maxHp)} style={{ width: `${pct(hp.player, maxHp)}%` }} /></span></div>
+          <p className="hud-hp" data-testid="player-hp">{overclocked && <b className="oc-tag">OC ×1.5</b>}{Math.max(0, hp.player)} / {maxHp}</p>
         </div>
       </div>
       <div className="battle-console">
@@ -351,6 +371,10 @@ export function Battle({
               setMenu('items')
             }}>Item</button>
             <button type="button" className="cmd run" data-testid="cmd-run" onClick={() => void run()}>Run</button>
+            <button type="button" className={overclocked ? 'overclock-toggle on' : 'overclock-toggle'} data-testid="cmd-overclock" disabled={overclocked} onClick={() => void boost()}>
+              <span className="oc-switch"><i /></span>
+              <span>{overclocked ? 'Overclocked: stats ×1.5, wear ×2' : 'Overclock: stats ×1.5, parts wear ×2'}</span>
+            </button>
           </div>
         )}
         {menu === 'fight' && (
@@ -378,7 +402,7 @@ export function Battle({
               {picked ? (
                 <>
                   <p><b className={`type style-${picked.part.style ?? 'impact'}`}>{STYLE_LABEL[picked.part.style ?? 'impact']}</b></p>
-                  <p>Power {picked.part.power + bonus}{picked.part.hits > 1 ? ` × ${picked.part.hits}` : ''}</p>
+                  <p>Power {Math.round((picked.part.power + bonus) * (overclocked ? 1.5 : 1))}{picked.part.hits > 1 ? ` × ${picked.part.hits}` : ''}</p>
                   <p className="fine">{STYLE_NOTE[picked.part.style ?? 'impact']}</p>
                 </>
               ) : <p className="fine">No weapons wired.</p>}

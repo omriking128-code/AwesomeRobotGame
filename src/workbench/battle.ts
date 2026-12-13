@@ -103,6 +103,7 @@ export class BattleStage {
   private readonly chestSpot = new THREE.Vector3(0.15, 0, 0.05)
   private chest: (Chest & { taps: number; prize: THREE.Group | null; landed: boolean }) | null = null
   private shield: THREE.Mesh | null = null
+  private heat: THREE.PointLight | null = null
   private readonly raycaster = new THREE.Raycaster()
   private disposed = false
 
@@ -528,6 +529,24 @@ export class BattleStage {
     })
   }
 
+  overclock() {
+    const model = this.fighters.player
+    if (!model) return
+    const heat = new THREE.PointLight(0xff7a1a, 0, 3.5)
+    heat.position.copy(this.spots.player).add(new THREE.Vector3(0, 1.1, 0.4))
+    this.scene.add(heat)
+    model.play('ThumbsUp')
+    model.flash(0xff7a1a, 0.9)
+    this.shake = 0.35
+    const at = this.spots.player.clone().add(new THREE.Vector3(0, 1, 0))
+    this.burst(at, 0xff7a1a)
+    this.burst(at, 0xffd34a)
+    this.tween(0.5, (t) => {
+      heat.intensity = 6 * t
+    })
+    this.heat = heat
+  }
+
   faint(side: Side) {
     const model = this.fighters[side]
     if (!model) return
@@ -564,6 +583,7 @@ export class BattleStage {
       this.chest.prize.position.y += Math.sin(this.clock.elapsedTime * 2.5) * 0.002
     }
     if (this.shield) this.shield.rotation.y += dt * 0.8
+    if (this.heat) this.heat.intensity = 5 + Math.sin(this.clock.elapsedTime * 9) * 1.5
     const running = this.tweens
     this.tweens = []
     for (const tween of running) {
