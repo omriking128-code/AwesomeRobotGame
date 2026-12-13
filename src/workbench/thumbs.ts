@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { catalog } from '../parts'
 import { studioEnvironment } from './env'
 import { makeCooler, makePlate, shellColor, trayMesh } from './meshes'
+import { itemMesh } from './loot'
 
 const cache = new Map<string, string>()
 let renderer: THREE.WebGLRenderer | null = null
@@ -26,6 +27,7 @@ function setup() {
 }
 
 function meshFor(id: string) {
+  if (id.startsWith('item:')) return itemMesh(id.slice(5))
   if (id === 'cooler') return makeCooler('up')
   if (id === 'bay-cover') return makePlate(1, 0x66717c)
   const item = catalog(id)
@@ -48,9 +50,10 @@ export function partThumb(id: string): string | null {
   key.position.set(2, 3, 4)
   scene.add(key, new THREE.AmbientLight(0xffffff, 0.5))
   const mesh = meshFor(id)
-  const kind = id === 'cooler' || id === 'bay-cover' ? 'other' : catalog(id).kind
+  const kind = id === 'cooler' || id === 'bay-cover' || id.startsWith('item:') ? 'other' : catalog(id).kind
   if (kind === 'processor' || kind === 'os') mesh.rotation.set(-0.5, 0.5, 0)
   else if (kind === 'material' || id === 'bay-cover') mesh.rotation.set(0.25, 0.6, 0)
+  else if (id.startsWith('item:')) mesh.rotation.set(0.35, -0.55, 0)
   else mesh.rotation.set(0.45, -0.6, 0)
   scene.add(mesh)
   mesh.updateMatrixWorld(true)

@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { DamageStyle } from '../parts'
 import { studioEnvironment } from './env'
 import { makeFighterModel, type FighterModel, type Look } from './robotModel'
+import { itemMesh, makeChest, type Chest } from './loot'
 
 type Side = 'player' | 'enemy'
 
@@ -95,6 +96,14 @@ export class BattleStage {
   private orbit = 0
   private readonly cameraHome = new THREE.Vector3(-2.6, 1.8, 5.1)
   private readonly lookAt = new THREE.Vector3(0.35, 0.95, -0.6)
+  private readonly camGoal = this.cameraHome.clone()
+  private readonly lookGoal = this.lookAt.clone()
+  private readonly camNow = this.cameraHome.clone()
+  private readonly lookNow = this.lookAt.clone()
+  private readonly chestSpot = new THREE.Vector3(0.15, 0, 0.05)
+  private chest: (Chest & { taps: number; prize: THREE.Group | null; landed: boolean }) | null = null
+  private shield: THREE.Mesh | null = null
+  private readonly raycaster = new THREE.Raycaster()
   private disposed = false
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly mode: 'battle' | 'showcase') {
@@ -349,6 +358,176 @@ export class BattleStage {
     })
   }
 
+  guard(on: boolean) {
+    const model = this.fighters.player
+    if (on && model && !this.shield) {
+      const shield = new THREE.Mesh(
+        new THREE.SphereGeometry(0.95, 32, 20),
+        new THREE.MeshBasicMaterial({ color: 0x5ac8ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+      )
+      shield.position.copy(this.spots.player).add(new THREE.Vector3(0, 0.9, 0))
+      shield.scale.set(0.8, 1.05, 0.8)
+      this.scene.add(shield)
+      this.shield = shield
+      model.play('Wave')
+      this.tween(0.35, (t) => {
+        ;(shield.material as THREE.MeshBasicMaterial).opacity = 0.28 * t
+        shield.scale.set(0.8 * (0.6 + 0.4 * t), 1.05 * (0.6 + 0.4 * t), 0.8 * (0.6 + 0.4 * t))
+      })
+      this.burst(shield.position.clone(), 0x5ac8ff)
+    } else if (!on && this.shield) {
+      const shield = this.shield
+      this.shield = null
+      this.tween(0.3, (t) => {
+        ;(shield.material as THREE.MeshBasicMaterial).opacity = 0.28 * (1 - t)
+      }, () => {
+        this.scene.remove(shield)
+        shield.geometry.dispose()
+      })
+    }
+  }
+
+  useItem(id: string): Promise<void> {
+    const model = this.fighters.player
+    const enemy = this.fighters.enemy
+    if (!model) return Promise.resolve()
+    const prop = itemMesh(id)
+    prop.scale.setScalar(1.6)
+    const above = this.spots.player.clone().add(new THREE.Vector3(0, 1.9, 0))
+    prop.position.copy(this.spots.player).add(new THREE.Vector3(0, 1, 0))
+    this.scene.add(prop)
+    model.play('Yes')
+    const throws = id === 'scrap-bomb' || id === 'emp'
+    return new Promise((resolve) => {
+      const start = prop.position.clone()
+      this.tween(0.55, (t) => {
+        prop.position.lerpVectors(start, above, 1 - (1 - t) ** 3)
+        prop.rotation.y = t * Math.PI * 2
+      }, () => {
+        if (throws && enemy) {
+          const target = this.spots.enemy.clone().add(new THREE.Vector3(0, 0.9, 0))
+          const from = prop.position.clone()
+          this.tween(0.5, (t) => {
+            prop.position.lerpVectors(from, target, t)
+            prop.position.y += Math.sin(t * Math.PI) * 1.2
+            prop.rotation.x += 0.3
+          }, () => {
+            this.scene.remove(prop)
+            this.burst(target, id === 'emp' ? 0x39e1ff : 0xffa230)
+            this.burst(target, id === 'emp' ? 0xaef3ff : 0xffe08a)
+            this.shake = id === 'emp' ? 0.3 : 0.6
+            if (id === 'emp') enemy.flash(0x39e1ff, 0.6)
+            else enemy.flash(0xff3b2a, 0.5)
+            window.setTimeout(resolve, 450)
+          })
+          return
+        }
+        const color = id === 'overclock' ? 0xff8a1f : id === 'armor-patch' ? 0x5aa8ff : 0x3ddc97
+        this.tween(0.45, (t) => {
+          prop.position.y = above.y - t * 0.9
+          prop.scale.setScalar(1.6 * (1 - t))
+        }, () => {
+          this.scene.remove(prop)
+          this.burst(this.spots.player.clone().add(new THREE.Vector3(0, 1, 0)), color)
+          model.flash(color, 0.6)
+          window.setTimeout(resolve, 400)
+        })
+      })
+    })
+  }
+
+  dropChest(): Promise<void> {
+    if (this.chest) return Promise.resolve()
+    const chest = { ...makeChest(), taps: 0, prize: null, landed: false }
+    this.chest = chest
+    chest.root.rotation.y = 0.15
+    const ground = this.chestSpot.clone()
+    const sky = ground.clone().setY(4)
+    chest.root.position.copy(sky)
+    this.scene.add(chest.root)
+    this.camGoal.set(0.55, 1.5, 2.6)
+    this.lookGoal.copy(ground).setY(0.6)
+    return new Promise((resolve) => {
+      this.tween(0.7, (t) => {
+        const fall = t * t
+        chest.root.position.lerpVectors(sky, ground, fall)
+      }, () => {
+        this.shake = 0.4
+        this.burst(ground.clone().setY(0.1), 0xd8c09a)
+        this.tween(0.35, (t) => {
+          chest.root.position.y = Math.sin(t * Math.PI) * 0.18
+        }, () => {
+          chest.landed = true
+          resolve()
+        })
+      })
+    })
+  }
+
+  tapChest(x: number, y: number): number {
+    const chest = this.chest
+    if (!chest || !chest.landed || chest.prize) return -1
+    const rect = this.canvas.getBoundingClientRect()
+    const pointer = new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1)
+    this.raycaster.setFromCamera(pointer, this.camera)
+    if (!this.raycaster.intersectObject(chest.root, true).length) return -1
+    return this.knockChest()
+  }
+
+  knockChest(): number {
+    const chest = this.chest
+    if (!chest || !chest.landed || chest.prize) return -1
+    chest.taps += 1
+    const base = chest.root.rotation.y
+    const strength = 0.06 + chest.taps * 0.04
+    this.tween(0.3, (t) => {
+      chest.root.rotation.z = Math.sin(t * Math.PI * 4) * strength * (1 - t)
+      chest.root.position.y = Math.sin(t * Math.PI) * 0.06 * chest.taps
+    }, () => {
+      chest.root.rotation.z = 0
+      chest.root.rotation.y = base
+    })
+    chest.glow.intensity = chest.taps * 1.5
+    this.burst(this.chestSpot.clone().setY(0.45), 0xffd37a)
+    return chest.taps
+  }
+
+  openChest(id: string, color: number): Promise<void> {
+    const chest = this.chest
+    if (!chest) return Promise.resolve()
+    const prize = itemMesh(id)
+    chest.prize = prize
+    prize.scale.setScalar(0.2)
+    prize.position.set(0, 0.3, 0)
+    chest.root.add(prize)
+    chest.glow.color.setHex(color)
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.4, 3, 24, 1, true),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+    )
+    beam.position.set(0, 1.9, 0)
+    chest.root.add(beam)
+    this.shake = 0.5
+    return new Promise((resolve) => {
+      this.tween(0.45, (t) => {
+        chest.lid.rotation.x = -1.9 * (1 - (1 - t) ** 3)
+        chest.glow.intensity = 5 + t * 10
+      }, () => {
+        this.burst(this.chestSpot.clone().setY(0.6), color)
+        this.burst(this.chestSpot.clone().setY(0.9), 0xffffff)
+        this.tween(0.9, (t) => {
+          const ease = 1 - (1 - t) ** 3
+          prize.position.y = 0.3 + ease * 0.55
+          prize.scale.setScalar(0.2 + ease * 1.05)
+          ;(beam.material as THREE.MeshBasicMaterial).opacity = 0.35 * Math.sin(t * Math.PI * 0.5)
+        }, () => {
+          this.fighters.player?.play('Dance')
+          resolve()
+        })
+      })
+    })
+  }
+
   faint(side: Side) {
     const model = this.fighters[side]
     if (!model) return
@@ -380,6 +559,11 @@ export class BattleStage {
     this.frame = requestAnimationFrame(this.tick)
     const dt = Math.min(this.clock.getDelta(), 0.05)
     for (const model of Object.values(this.fighters)) model?.update(dt)
+    if (this.chest?.prize) {
+      this.chest.prize.rotation.y += dt * 1.4
+      this.chest.prize.position.y += Math.sin(this.clock.elapsedTime * 2.5) * 0.002
+    }
+    if (this.shield) this.shield.rotation.y += dt * 0.8
     const running = this.tweens
     this.tweens = []
     for (const tween of running) {
@@ -396,8 +580,11 @@ export class BattleStage {
     } else {
       this.shake = Math.max(0, this.shake - dt)
       const amount = this.shake * 0.12
-      this.camera.position.copy(this.cameraHome).add(new THREE.Vector3((Math.random() - 0.5) * amount, (Math.random() - 0.5) * amount, 0))
-      this.camera.lookAt(this.lookAt)
+      const ease = 1 - Math.exp(-dt * 3)
+      this.camNow.lerp(this.camGoal, ease)
+      this.lookNow.lerp(this.lookGoal, ease)
+      this.camera.position.copy(this.camNow).add(new THREE.Vector3((Math.random() - 0.5) * amount, (Math.random() - 0.5) * amount, 0))
+      this.camera.lookAt(this.lookNow)
     }
     if (this.canvas.clientWidth > 0) this.renderer.render(this.scene, this.camera)
   }

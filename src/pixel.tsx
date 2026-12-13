@@ -138,6 +138,12 @@ export function PartIcon({ id, size = 64 }: { id: string; size?: number }) {
   )
 }
 
+export function ItemIcon({ id, size = 64 }: { id: string; size?: number }) {
+  const url = partThumb(`item:${id}`)
+  if (!url) return <span className="part-icon item-fallback" style={{ width: size, height: size }} aria-hidden="true" />
+  return <img className="part-icon render" src={url} width={size} height={size} alt="" aria-hidden="true" />
+}
+
 export function iconMarkup(id: string): string {
   const rows = PART_ART[id]
   if (!rows) return ''

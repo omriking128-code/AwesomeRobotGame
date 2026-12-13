@@ -13,6 +13,7 @@ import {
   type OwnedPart,
   type RigStats,
 } from './parts'
+import { isItem, item } from './items'
 
 export type RobotKind = 'player' | 'rat' | 'bruiser' | 'warden' | 'reaper' | 'knight' | 'prime'
 
@@ -34,8 +35,10 @@ export type Fighter = RigStats & { name: string }
 export type Action = {
   id: number
   attacker: 'player' | 'enemy'
-  kind: 'hit' | 'dodge'
+  kind: 'hit' | 'dodge' | 'guard' | 'item' | 'stunned'
   damage: number
+  itemId?: string
+  heal?: number
   playerHp: number
   enemyHp: number
   line: string
@@ -58,7 +61,10 @@ export type Outlook = 'favored' | 'even' | 'underdog'
 export type Save = Bench & {
   v: 3
   nextLevel: number
+  items: Record<string, number>
 }
+
+export type Move = { kind: 'attack'; weapon: { uid: string; part: CatalogPart } | null } | { kind: 'defend' } | { kind: 'item'; id: string }
 
 export type { Assembly, OwnedPart }
 
@@ -95,6 +101,7 @@ export function starterSave(): Save {
     nextLevel: 0,
     parts: starterParts(),
     assembly: emptyAssembly(),
+    items: { 'patch-kit': 1 },
   }
 }
 
@@ -219,6 +226,11 @@ export type BattleState = {
   hitsTaken: number
   firedUids: string[]
   nextId: number
+  armorBoost: number
+  powerBoost: number
+  guardStreak: number
+  guarding: boolean
+  enemyStunned: boolean
 }
 
 export const ENEMY_MOVES: Record<Exclude<RobotKind, 'player'>, string> = {
@@ -239,6 +251,11 @@ export function startBattle(player: Fighter, enemy: Fighter): BattleState {
     hitsTaken: 0,
     firedUids: [],
     nextId: 1,
+    armorBoost: 0,
+    powerBoost: 0,
+    guardStreak: 0,
+    guarding: false,
+    enemyStunned: false,
   }
 }
 
@@ -269,7 +286,7 @@ function playerStrike(
       line: `${enemy.name} dodges ${name}.`,
     }
   }
-  const strike = weaponDamage(weapon.part, state.enemyArmor, powerBonus, rng)
+  const strike = weaponDamage(weapon.part, state.enemyArmor, powerBonus + state.powerBoost, rng)
   state.enemyHp = Math.max(0, state.enemyHp - strike.damage)
   if (weapon.part.style === 'shred') state.enemyArmor = Math.max(0, state.enemyArmor - 2)
   if (weapon.part.style === 'shock') state.enemySpeed = Math.max(0, state.enemySpeed - 2)
@@ -293,33 +310,86 @@ function playerStrike(
 function enemyStrike(state: BattleState, player: Fighter, enemy: Fighter, rng: () => number): Action {
   const id = state.nextId
   state.nextId += 1
-  const chance = hitChance(enemy, player, 'impact', player.speed)
+  if (state.enemyStunned) {
+    state.enemyStunned = false
+    return { id, attacker: 'enemy', kind: 'stunned', damage: 0, playerHp: state.playerHp, enemyHp: state.enemyHp, line: `${enemy.name} is stunned.` }
+  }
+  const guard = state.guarding ? GUARD_FACTOR[Math.min(state.guardStreak, GUARD_FACTOR.length) - 1] : 1
+  const chance = hitChance(enemy, player, 'impact', player.speed) * guard
   if (rng() >= chance) {
     return { id, attacker: 'enemy', kind: 'dodge', damage: 0, playerHp: state.playerHp, enemyHp: state.enemyHp, line: `${player.name} dodges ${enemy.name}.` }
   }
-  const damage = roll(enemy.power, player.armor, rng)
+  const damage = roll(enemy.power, player.armor + state.armorBoost, rng)
   state.playerHp = Math.max(0, state.playerHp - damage)
   state.hitsTaken += 1
   const down = state.playerHp === 0 ? ` ${player.name} is down.` : ''
   return { id, attacker: 'enemy', kind: 'hit', damage, playerHp: state.playerHp, enemyHp: state.enemyHp, line: `${enemy.name} hits ${player.name} for ${damage}.${down}` }
 }
 
+const GUARD_FACTOR = [0.3, 0.6, 0.85]
+
+function useItem(state: BattleState, player: Fighter, enemy: Fighter, id: string): Action {
+  const actionId = state.nextId
+  state.nextId += 1
+  const def = item(id)
+  let damage = 0
+  let heal = 0
+  if (id === 'patch-kit' || id === 'rebuild-kit') {
+    const amount = id === 'patch-kit' ? Math.ceil(player.hp * 0.4) : player.hp
+    heal = Math.min(amount, player.hp - state.playerHp)
+    state.playerHp += heal
+  } else if (id === 'armor-patch') {
+    state.armorBoost += 2
+  } else if (id === 'overclock') {
+    state.powerBoost += 4
+  } else if (id === 'emp') {
+    state.enemyStunned = true
+    state.enemySpeed = Math.max(0, state.enemySpeed - 3)
+  } else if (id === 'scrap-bomb') {
+    damage = Math.min(25, state.enemyHp)
+    state.enemyHp -= damage
+  }
+  return {
+    id: actionId,
+    attacker: 'player',
+    kind: 'item',
+    damage,
+    heal,
+    itemId: id,
+    playerHp: state.playerHp,
+    enemyHp: state.enemyHp,
+    line: `${player.name} used ${def.name} on ${enemy.name}.`,
+  }
+}
+
 export function playRound(
   previous: BattleState,
   player: Fighter,
   enemy: Fighter,
-  weapon: { uid: string; part: CatalogPart } | null,
+  move: Move,
   powerBonus: number,
   rng: () => number,
 ): { state: BattleState; actions: Action[] } {
   const state = { ...previous, firedUids: [...previous.firedUids] }
   const actions: Action[] = []
-  const playerFirst = player.speed >= state.enemySpeed
+  state.guarding = move.kind === 'defend'
+  state.guardStreak = state.guarding ? state.guardStreak + 1 : 0
+  if (move.kind === 'defend') {
+    actions.push({ id: state.nextId++, attacker: 'player', kind: 'guard', damage: 0, playerHp: state.playerHp, enemyHp: state.enemyHp, line: `${player.name} braces.` })
+  } else if (move.kind === 'item' && isItem(move.id)) {
+    actions.push(useItem(state, player, enemy, move.id))
+  }
+  const playerFirst = move.kind !== 'attack' || player.speed >= state.enemySpeed
   const order: ('player' | 'enemy')[] = playerFirst ? ['player', 'enemy'] : ['enemy', 'player']
   for (const side of order) {
     if (state.playerHp <= 0 || state.enemyHp <= 0) break
-    actions.push(side === 'player' ? playerStrike(state, player, enemy, weapon, powerBonus, rng) : enemyStrike(state, player, enemy, rng))
+    if (side === 'player') {
+      if (move.kind === 'attack') actions.push(playerStrike(state, player, enemy, move.weapon, powerBonus, rng))
+    } else {
+      actions.push(enemyStrike(state, player, enemy, rng))
+    }
   }
+  state.guarding = false
   return { state, actions }
 }
 
@@ -466,6 +536,28 @@ function readAssembly(value: unknown, parts: OwnedPart[]): Assembly | null {
   }
 }
 
+function readItems(value: unknown): Record<string, number> {
+  if (!value || typeof value !== 'object') return {}
+  const items: Record<string, number> = {}
+  for (const [id, count] of Object.entries(value as Record<string, unknown>)) {
+    const amount = clamp(count, 0, 99)
+    if (isItem(id) && amount > 0) items[id] = amount
+  }
+  return items
+}
+
+export function addItem(save: Save, id: string): Save {
+  return { ...save, items: { ...save.items, [id]: (save.items[id] ?? 0) + 1 } }
+}
+
+export function spendItem(save: Save, id: string): Save {
+  const left = (save.items[id] ?? 0) - 1
+  const items = { ...save.items }
+  if (left > 0) items[id] = left
+  else delete items[id]
+  return { ...save, items }
+}
+
 export function loadSave(): Save {
   const fresh = starterSave()
   try {
@@ -486,6 +578,7 @@ export function loadSave(): Save {
       nextLevel: clamp(record.nextLevel, 0, LEVELS.length),
       parts,
       assembly,
+      items: readItems(record.items),
     }
   } catch {
     return fresh

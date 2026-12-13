@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ENEMY_MOVES,
-  autoWeapon,
   playRound,
   startBattle,
   type Action,
   type BattleState,
   type Fighter,
   type LevelDef,
+  type Move,
 } from '../game'
+import { ITEMS, RARITY_COLOR, RARITY_LABEL, item, rollChest } from '../items'
+import { ItemIcon } from '../pixel'
 import type { CatalogPart, DamageStyle } from '../parts'
 import { playDodge, playDown, playHit, playLose, playWin } from '../sound'
 import { BattleStage } from '../workbench/battle'
@@ -61,8 +63,11 @@ export function Battle({
   reward,
   weapons,
   bonus,
+  items,
   muted,
   onEnd,
+  onUseItem,
+  onLoot,
   onExit,
 }: {
   parts: OwnedPart[]
@@ -75,28 +80,33 @@ export function Battle({
   reward: number
   weapons: Weapon[]
   bonus: number
+  items: Record<string, number>
   muted: boolean
   onEnd: (outcome: BattleOutcome) => void
+  onUseItem: (id: string) => void
+  onLoot: (id: string) => void
   onExit: () => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const stageRef = useRef<BattleStage | null>(null)
   const stateRef = useRef<BattleState>(startBattle(player, enemy))
   const [hp, setHp] = useState({ player: player.hp, enemy: enemy.hp })
-  const [menu, setMenu] = useState<'intro' | 'main' | 'fight' | 'scan' | 'busy' | 'over'>('intro')
+  const [menu, setMenu] = useState<'intro' | 'main' | 'fight' | 'items' | 'busy' | 'chest' | 'over'>('intro')
   const [text, setText] = useState('')
   const [shown, setShown] = useState(0)
   const [focus, setFocus] = useState(0)
-  const [auto, setAuto] = useState(false)
   const [won, setWon] = useState<boolean | null>(null)
+  const [knocks, setKnocks] = useState(0)
+  const [prize, setPrize] = useState<string | null>(null)
+  const [itemFocus, setItemFocus] = useState<string | null>(null)
   const skip = useRef<(() => void) | null>(null)
   const alive = useRef(true)
   const ended = useRef(false)
   const busy = useRef(false)
-  const autoRef = useRef(false)
+  const opening = useRef(false)
+  const wonRef = useRef(false)
   const mutedRef = useRef(muted)
   mutedRef.current = muted
-  autoRef.current = auto
 
   useEffect(() => {
     alive.current = true
@@ -145,10 +155,6 @@ export function Battle({
   }
 
   function prompt() {
-    if (autoRef.current) {
-      void takeTurn(autoWeapon(stateRef.current, player, weapons, Math.random))
-      return
-    }
     setText('What will Rivet do?')
     setShown('What will Rivet do?'.length)
     setMenu('main')
@@ -156,6 +162,12 @@ export function Battle({
 
   function sound(action: Action) {
     if (mutedRef.current) return
+    if (action.kind === 'guard' || action.kind === 'stunned') return
+    if (action.kind === 'item') {
+      if (action.damage > 0) playHit()
+      else playDodge()
+      return
+    }
     if (action.kind === 'dodge') playDodge()
     else if (action.playerHp === 0 || action.enemyHp === 0) playDown()
     else playHit()
@@ -172,15 +184,45 @@ export function Battle({
     return null
   }
 
-  async function takeTurn(weapon: Weapon | null) {
+  function itemLine(action: Action): string {
+    const id = action.itemId ?? ''
+    if (id === 'patch-kit' || id === 'rebuild-kit') return action.heal ? `Rivet restored ${action.heal} HP!` : 'Rivet is already at full health.'
+    if (id === 'armor-patch') return 'Rivet’s armor went up!'
+    if (id === 'overclock') return 'Rivet’s power went up!'
+    if (id === 'emp') return `${enemy.name} is stunned and slowed!`
+    if (id === 'scrap-bomb') return `It dealt ${action.damage} damage!`
+    return ''
+  }
+
+  async function takeTurn(move: Move) {
     const stage = stageRef.current
     if (!stage || busy.current) return
     busy.current = true
     setMenu('busy')
-    const round = playRound(stateRef.current, player, enemy, weapon, bonus, Math.random)
+    if (move.kind === 'item') onUseItem(move.id)
+    const weapon = move.kind === 'attack' ? move.weapon : null
+    const round = playRound(stateRef.current, player, enemy, move, bonus, Math.random)
     stateRef.current = round.state
     for (const action of round.actions) {
       if (!alive.current) return
+      if (action.kind === 'guard') {
+        stage.guard(true)
+        await say('Rivet put up its guard!', 300)
+        if (round.state.guardStreak > 1) await say('The guard is wearing thin…', 350)
+        continue
+      }
+      if (action.kind === 'item') {
+        await say(`Rivet used ${item(action.itemId ?? '').name}!`, 250)
+        await stage.useItem(action.itemId ?? '')
+        sound(action)
+        setHp({ player: action.playerHp, enemy: action.enemyHp })
+        await say(itemLine(action), 450)
+        continue
+      }
+      if (action.kind === 'stunned') {
+        await say(`${enemy.name} is stunned and can’t move!`)
+        continue
+      }
       if (action.attacker === 'player') {
         stage.setWeapon(weapon?.part.id ?? null)
         await say(`Rivet used ${weapon?.part.name ?? 'Tackle'}!`, 250)
@@ -192,13 +234,14 @@ export function Battle({
       sound(action)
       setHp({ player: action.playerHp, enemy: action.enemyHp })
       if (action.kind === 'dodge') {
-        await say(action.attacker === 'player' ? `${enemy.name} dodged the attack!` : 'Rivet dodged the attack!')
+        await say(action.attacker === 'player' ? `${enemy.name} dodged the attack!` : move.kind === 'defend' ? 'Rivet blocked it and slipped away!' : 'Rivet dodged the attack!')
       } else {
         await say(`It dealt ${action.damage} damage!`, 450)
         const extra = extraLine(action, weapon)
         if (extra) await say(extra, 450)
       }
     }
+    stage.guard(false)
     const state = stateRef.current
     busy.current = false
     if (state.enemyHp <= 0 || state.playerHp <= 0) {
@@ -223,7 +266,33 @@ export function Battle({
       else playLose()
     }
     setWon(win)
-    await say(win ? `Rivet won ${reward} money!` : 'No money this time. Check the damage and try again.', 400)
+    wonRef.current = win
+    await say(win ? `Rivet won ${reward} money!` : 'No money this time, but the pit left something behind.', 400)
+    await stage.dropChest()
+    setMenu('chest')
+    await say('A chest dropped into the ring! Tap it to knock it open.', 200)
+  }
+
+  async function knock(event?: { clientX: number; clientY: number }) {
+    const stage = stageRef.current
+    if (!stage || opening.current) return
+    const taps = event ? stage.tapChest(event.clientX, event.clientY) : stage.knockChest()
+    if (taps < 0) return
+    setKnocks(taps)
+    if (!mutedRef.current) playHit()
+    if (taps < 3) {
+      setText(taps === 1 ? 'Something rattles inside… keep knocking!' : 'The lock is cracking! One more!')
+      setShown(Infinity)
+      return
+    }
+    opening.current = true
+    const id = rollChest(wonRef.current, Math.random)
+    const def = item(id)
+    onLoot(id)
+    if (!mutedRef.current) playWin()
+    await stage.openChest(id, RARITY_COLOR[def.rarity])
+    setPrize(id)
+    await say(`Rivet found ${def.rarity === 'epic' ? 'an' : 'a'} ${RARITY_LABEL[def.rarity]} ${def.name}!`, 300)
     setMenu('over')
   }
 
@@ -245,7 +314,19 @@ export function Battle({
   return (
     <section className="battle" data-testid="battle">
       <div className="battle-stage">
-        <canvas ref={canvasRef} className="battle-canvas" />
+        <canvas ref={canvasRef} className={menu === 'chest' ? 'battle-canvas knockable' : 'battle-canvas'} data-testid="battle-canvas" onPointerDown={(event) => {
+          if (menu === 'chest') void knock(event)
+        }} />
+        {prize && (
+          <div className={`loot-card ${item(prize).rarity}`} data-testid="loot-card">
+            <ItemIcon id={prize} size={56} />
+            <div>
+              <small>{RARITY_LABEL[item(prize).rarity]} item</small>
+              <strong>{item(prize).name}</strong>
+              <p>{item(prize).note}</p>
+            </div>
+          </div>
+        )}
         <div className="hud-box foe" data-testid="enemy-hud">
           <div className="hud-name"><strong>{enemy.name}</strong><span>Lv{levelNumber}</span></div>
           <div className="hud-bar"><em>HP</em><span><i className={tone(hp.enemy, enemy.hp)} style={{ width: `${pct(hp.enemy, enemy.hp)}%` }} /></span></div>
@@ -264,12 +345,11 @@ export function Battle({
         {menu === 'main' && (
           <div className="battle-menu" role="menu">
             <button type="button" className="cmd fight" data-testid="cmd-fight" onClick={() => setMenu('fight')}>Fight</button>
-            <button type="button" className="cmd scan" data-testid="cmd-scan" onClick={() => setMenu('scan')}>Scan</button>
-            <button type="button" className="cmd auto" data-testid="cmd-auto" onClick={() => {
-              setAuto(true)
-              autoRef.current = true
-              void takeTurn(autoWeapon(stateRef.current, player, weapons, Math.random))
-            }}>Auto</button>
+            <button type="button" className="cmd defend" data-testid="cmd-defend" onClick={() => void takeTurn({ kind: 'defend' })}>Defend</button>
+            <button type="button" className="cmd item" data-testid="cmd-item" onClick={() => {
+              setItemFocus(ITEMS.find((entry) => items[entry.id])?.id ?? null)
+              setMenu('items')
+            }}>Item</button>
             <button type="button" className="cmd run" data-testid="cmd-run" onClick={() => void run()}>Run</button>
           </div>
         )}
@@ -284,14 +364,14 @@ export function Battle({
                   data-testid={`move-${weapon.part.id}`}
                   onMouseEnter={() => setFocus(index)}
                   onFocus={() => setFocus(index)}
-                  onClick={() => void takeTurn(weapon)}
+                  onClick={() => void takeTurn({ kind: 'attack', weapon })}
                 >
                   <PartIcon id={weapon.part.id} size={28} />
                   <span>{weapon.part.name}</span>
                 </button>
               ))}
               {weapons.length === 0 && (
-                <button type="button" className="move" data-testid="move-tackle" onClick={() => void takeTurn(null)}><span>Tackle</span></button>
+                <button type="button" className="move" data-testid="move-tackle" onClick={() => void takeTurn({ kind: 'attack', weapon: null })}><span>Tackle</span></button>
               )}
             </div>
             <div className="move-info">
@@ -306,21 +386,42 @@ export function Battle({
             </div>
           </div>
         )}
-        {menu === 'scan' && (
+        {menu === 'items' && (
           <div className="move-panel">
-            <dl className="scan">
-              <div><dt>Health</dt><dd>{Math.max(0, hp.enemy)}/{enemy.hp}</dd></div>
-              <div><dt>Power</dt><dd>{enemy.power}</dd></div>
-              <div><dt>Armor</dt><dd>{stateRef.current.enemyArmor}</dd></div>
-              <div><dt>Speed</dt><dd>{stateRef.current.enemySpeed}</dd></div>
-              <div><dt>Smarts</dt><dd>{enemy.intellect}</dd></div>
-              <div><dt>Rivet speed</dt><dd>{player.speed}</dd></div>
-            </dl>
+            <div className="moves" role="menu">
+              {ITEMS.filter((entry) => items[entry.id]).map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`move bag ${entry.rarity}`}
+                  data-testid={`use-${entry.id}`}
+                  onMouseEnter={() => setItemFocus(entry.id)}
+                  onFocus={() => setItemFocus(entry.id)}
+                  onClick={() => void takeTurn({ kind: 'item', id: entry.id })}
+                >
+                  <ItemIcon id={entry.id} size={28} />
+                  <span>{entry.name}</span>
+                  <b className="count">×{items[entry.id]}</b>
+                </button>
+              ))}
+              {!ITEMS.some((entry) => items[entry.id]) && <p className="empty-bag">The bag is empty. Win chests after each match to fill it.</p>}
+            </div>
             <div className="move-info">
-              <p className="fine">{player.speed >= stateRef.current.enemySpeed ? 'Rivet is faster and strikes first.' : `${enemy.name} is faster and strikes first.`}</p>
+              {itemFocus && items[itemFocus] ? (
+                <>
+                  <p><b className={`type rarity-${item(itemFocus).rarity}`}>{RARITY_LABEL[item(itemFocus).rarity]}</b></p>
+                  <p className="fine">{item(itemFocus).note}</p>
+                </>
+              ) : <p className="fine">Using an item takes Rivet’s turn.</p>}
               <button type="button" className="back" onClick={() => setMenu('main')}>Back</button>
             </div>
           </div>
+        )}
+        {menu === 'chest' && (
+          <button type="button" className="chest-panel" data-testid="chest-knock" onClick={() => void knock()}>
+            <span>Knock the chest open</span>
+            <span className="knocks">{[0, 1, 2].map((index) => <i key={index} className={index < knocks ? 'on' : ''} />)}</span>
+          </button>
         )}
         {menu === 'over' && (
           <div className="battle-menu over">

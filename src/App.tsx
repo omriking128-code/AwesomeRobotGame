@@ -8,7 +8,9 @@ import { enemyLook, playerLook } from './workbench/looks'
 import {
   LEVELS,
   SAVE_KEY,
+  addItem,
   applyFightEnd,
+  spendItem,
   currentOpponent,
   expectedHit,
   forecast,
@@ -220,8 +222,11 @@ function App() {
             reward={match.reward}
             weapons={weapons}
             bonus={bonus}
+            items={save.items}
             muted={muted}
             onEnd={endBattle}
+            onUseItem={(id) => setSave((current) => spendItem(current, id))}
+            onLoot={(id) => setSave((current) => addItem(current, id))}
             onExit={() => {
               setMatch(null)
               setPhase('repair')
