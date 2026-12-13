@@ -232,6 +232,9 @@ h3 { margin: 0; font-size: 18px; line-height: 1.2; }
   background: rgba(12, 16, 22, 0.92);
   border: 1px solid var(--line);
 }
+.scrap-all { position: absolute; z-index: 2; top: 10px; left: 10px; padding: 8px 14px; font-weight: 700; color: #fff; background: #8a2f22; border: 1px solid #c4503c; border-radius: 8px; }
+.scrap-all:hover { filter: brightness(1.15); }
+.scrap-all.armed { background: #d8452a; }
 .bench-help { top: 10px; right: 10px; padding: 6px 10px; color: var(--muted); font-size: 14px; }
 .bench-hud {
   left: 10px;

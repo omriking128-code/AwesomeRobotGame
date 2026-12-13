@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Assembly, OwnedPart } from '../parts'
-import { BUILD_STEPS, catalog, currentStep, installedUids, processorSlots, stepDone, unequip } from '../parts'
+import { BUILD_STEPS, catalog, currentStep, emptyAssembly, installedUids, processorSlots, stepDone, unequip } from '../parts'
 import { playBoot, playSnap, playWire } from '../sound'
 import { BenchCanvas } from './BenchCanvas'
 import type { BenchSnapshot, HotSocket, Interact, TrayItem } from '../workbench/types'
@@ -34,6 +34,19 @@ export function BuildBench({
   onChangeRef.current = onChange
   const bolts = useRef([assembly.wheelBolts > 0, assembly.wheelBolts > 1])
   const bar = useRef<HTMLElement>(null)
+  const [scrapArmed, setScrapArmed] = useState(false)
+  const anyFitted = installedUids(assembly).length > 0
+
+  function scrapAll() {
+    if (!scrapArmed) {
+      setScrapArmed(true)
+      window.setTimeout(() => setScrapArmed(false), 2600)
+      return
+    }
+    setScrapArmed(false)
+    bolts.current = [false, false]
+    commit(emptyAssembly())
+  }
 
   function play(sound: 'snap' | 'wire' | 'boot') {
     if (mutedRef.current) return
@@ -147,6 +160,11 @@ export function BuildBench({
         }}
       />
       <div className="bench-help">Drag empty bench to turn Rivet. Scroll to zoom.</div>
+      {anyFitted && (
+        <button type="button" className={scrapArmed ? 'scrap-all armed' : 'scrap-all'} data-testid="scrap-all" onClick={scrapAll}>
+          {scrapArmed ? 'Tap again to scrap' : 'Scrap all parts'}
+        </button>
+      )}
       <div className="bench-hud">
         <ol className="checklist">
           {BUILD_STEPS.map((item, index) => {
