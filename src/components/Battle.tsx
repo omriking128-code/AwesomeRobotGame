@@ -272,6 +272,7 @@ export function Battle({
     setWon(win)
     wonRef.current = win
     await say(win ? `Rivet won ${reward} money!` : 'No money this time, but the pit left something behind.', 400)
+    for (const name of brokenWeapons(state.firedUids, state.overclocked)) await say(`The ${name} fell apart! It’s gone for good.`, 500)
     await stage.dropChest()
     setMenu('chest')
     await say('A chest dropped into the ring! Tap it to knock it open.', 200)
@@ -314,6 +315,16 @@ export function Battle({
     await say('Its parts will wear twice as fast this fight.', 400)
     busy.current = false
     prompt()
+  }
+
+  function brokenWeapons(fired: string[], doubled: boolean): string[] {
+    return weapons
+      .filter((weapon) => {
+        const owned = parts.find((part) => part.uid === weapon.uid)
+        const uses = fired.filter((uid) => uid === weapon.uid).length
+        return owned && uses > 0 && owned.durability - uses * 8 * (doubled ? 2 : 1) <= 0
+      })
+      .map((weapon) => weapon.part.name)
   }
 
   async function run() {

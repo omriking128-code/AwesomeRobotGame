@@ -621,3 +621,5 @@ h3 { margin: 0; font-size: 18px; line-height: 1.2; }
   .hud-box { width: 52%; padding: 6px 8px; }
   .hud-name strong { font-size: 17px; }
 }
+
+.broken-tag { color: #ef4a3a; font-style: normal; font-weight: 700; }

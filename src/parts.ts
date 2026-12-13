@@ -399,10 +399,18 @@ export function buyPart<T extends Bench>(save: T, catalogId: string): T {
   }
 }
 
+export function dropBrokenWeapons<T extends Bench>(save: T): T {
+  const broken = save.parts.filter((item) => item.durability <= 0 && catalog(item.id).kind === 'weapon').map((item) => item.uid)
+  if (!broken.length) return save
+  let assembly = save.assembly
+  for (const uid of broken) assembly = unequip(assembly, uid)
+  return { ...save, assembly, parts: save.parts.filter((item) => !broken.includes(item.uid)) }
+}
+
 export function sellPart<T extends Bench>(save: T, uid: string): T {
   if (isInstalled(save.assembly, uid)) return save
   const owned = partByUid(save.parts, uid)
-  if (!owned) return save
+  if (!owned || owned.durability <= 0) return save
   return {
     ...save,
     money: save.money + sellValue(catalog(owned.id).price),

@@ -17,7 +17,7 @@ export function Shop({ save, onBuy, onSell }: { save: Save; onBuy: (id: string) 
   return (
     <section className="shop" data-testid="shop">
       <h2>Part shop</h2>
-      <p className="fine">Buy parts here, then seat them on the bench. A repair costs half the part’s price, scaled by how broken it is. A dead part has to be replaced. Selling returns 75%.</p>
+      <p className="fine">Buy parts here, then seat them on the bench. A repair costs half the part’s price, scaled by how broken it is. A dead part has to be replaced. Selling returns 75%. Broken parts can’t be sold, and a weapon that breaks falls apart and is gone.</p>
       <div className="tab-row" role="tablist">
         {PART_KINDS.map((item) => (
           <button
@@ -66,6 +66,8 @@ export function Shop({ save, onBuy, onSell }: { save: Save; onBuy: (id: string) 
                     <span>{part.durability}%</span>
                     {installed ? (
                       <em>On Rivet</em>
+                    ) : part.durability <= 0 ? (
+                      <em className="broken-tag">Broken · can’t sell</em>
                     ) : (
                       <button type="button" className="ghost tiny" data-testid={`sell-${part.uid}`} onClick={() => onSell(part.uid)}>
                         Sell · {sellValue(catalog(part.id).price)}

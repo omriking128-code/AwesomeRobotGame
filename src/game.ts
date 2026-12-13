@@ -1,6 +1,7 @@
 import {
   applyWear,
   armedWeapons,
+  dropBrokenWeapons,
   catalog,
   emptyAssembly,
   gpuPower,
@@ -136,7 +137,7 @@ export function applyFightEnd(
   save: Save,
   outcome: { win: boolean; reward: number; hitsTaken: number; firedUids: string[]; overclocked?: boolean },
 ): Save {
-  const worn = applyWear(save, outcome.hitsTaken, outcome.firedUids, outcome.overclocked ? 2 : 1)
+  const worn = dropBrokenWeapons(applyWear(save, outcome.hitsTaken, outcome.firedUids, outcome.overclocked ? 2 : 1))
   if (!outcome.win) return worn
   const rematch = worn.nextLevel >= LEVELS.length
   return {
@@ -589,14 +590,14 @@ export function loadSave(): Save {
     if (!parts) return { ...fresh, money }
     const assembly = readAssembly(record.assembly, parts)
     if (!assembly) return { ...fresh, money }
-    return {
+    return dropBrokenWeapons({
       v: 3,
       money,
       nextLevel: clamp(record.nextLevel, 0, LEVELS.length),
       parts,
       assembly,
       items: readItems(record.items),
-    }
+    })
   } catch {
     return fresh
   }
