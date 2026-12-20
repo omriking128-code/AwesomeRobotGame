@@ -623,3 +623,6 @@ h3 { margin: 0; font-size: 18px; line-height: 1.2; }
 }
 
 .broken-tag { color: #ef4a3a; font-style: normal; font-weight: 700; }
+.buy.fit { color: #fff; background: #2f7a4a; border-color: #3fae68; }
+.buy.fit:hover:not(:disabled) { background: #379457; }
+.ghost.tiny.fit { color: #9ff0bf; border-color: #3fae68; }

@@ -27,6 +27,7 @@ import {
 import {
   buildBlockers,
   buyPart,
+  quickFit,
   catalog,
   installedUids,
   isBuilt,
@@ -189,7 +190,26 @@ function App() {
             bestPower={bestPower}
           />
         )}
-        {phase === 'shop' && <Shop save={save} onBuy={buy} onSell={sell} />}
+        {phase === 'shop' && (
+          <Shop
+            save={save}
+            onBuy={buy}
+            onSell={sell}
+            onFit={(uid) => {
+              if (!muted) playBuy()
+              setSave((current) => quickFit(current, uid))
+            }}
+            onBuyFit={(id) => {
+              unlockAudio()
+              if (!muted) playBuy()
+              setSave((current) => {
+                const bought = buyPart(current, id)
+                if (bought === current) return current
+                return quickFit(bought, bought.parts[bought.parts.length - 1].uid)
+              })
+            }}
+          />
+        )}
         {phase === 'build' && (
           <BuildBench
             parts={save.parts}

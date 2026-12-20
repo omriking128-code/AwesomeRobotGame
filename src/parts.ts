@@ -399,6 +399,58 @@ export function buyPart<T extends Bench>(save: T, catalogId: string): T {
   }
 }
 
+export function canQuickFit(parts: OwnedPart[], assembly: Assembly, uid: string): boolean {
+  const owned = partByUid(parts, uid)
+  if (!owned || owned.durability <= 0 || isInstalled(assembly, uid) || !isBuilt(parts, assembly)) return false
+  return ['processor', 'wheels', 'weapon', 'gpu', 'os', 'material'].includes(catalog(owned.id).kind)
+}
+
+export function quickFit<T extends Bench>(save: T, uid: string): T {
+  if (!canQuickFit(save.parts, save.assembly, uid)) return save
+  const owned = partByUid(save.parts, uid) as OwnedPart
+  const current = save.assembly
+  const kind = catalog(owned.id).kind
+  let assembly = current
+  if (kind === 'processor') {
+    const weaponUids = current.weaponUids.slice(0, catalog(owned.id).slots)
+    assembly = { ...current, processorUid: uid, weaponUids, wiredUids: current.wiredUids.filter((item) => weaponUids.includes(item)) }
+  } else if (kind === 'wheels') {
+    assembly = { ...current, wheelUid: uid }
+  } else if (kind === 'material') {
+    assembly = { ...current, materialUid: uid }
+  } else if (kind === 'os') {
+    assembly = { ...current, osUid: uid, osInstalled: true }
+  } else if (kind === 'gpu') {
+    assembly = { ...current, gpuUid: uid, gpuSkipped: false, gpuWired: true }
+  } else if (kind === 'weapon') {
+    const open = processorSlots(save.parts, current)
+    if (current.weaponUids.length < open) {
+      const weaponUids = [...current.weaponUids, uid]
+      assembly = { ...current, weaponUids, wiredUids: [...current.wiredUids, uid], weaponsPlaced: true }
+    } else {
+      const power = (item: string) => catalog(partByUid(save.parts, item)?.id ?? 'punch').power
+      const weakest = [...current.weaponUids].sort((a, b) => power(a) - power(b))[0]
+      const swap = (item: string) => (item === weakest ? uid : item)
+      assembly = { ...current, weaponUids: current.weaponUids.map(swap), wiredUids: current.wiredUids.map(swap) }
+    }
+  }
+  return { ...save, assembly }
+}
+
+export function quickFitTarget(parts: OwnedPart[], assembly: Assembly, uid: string): string | null {
+  const owned = partByUid(parts, uid)
+  if (!owned) return null
+  const kind = catalog(owned.id).kind
+  const old = kind === 'processor' ? assembly.processorUid : kind === 'wheels' ? assembly.wheelUid : kind === 'material' ? assembly.materialUid : kind === 'os' ? assembly.osUid : kind === 'gpu' ? assembly.gpuUid : null
+  if (kind === 'weapon') {
+    if (assembly.weaponUids.length < processorSlots(parts, assembly)) return null
+    const power = (item: string) => catalog(partByUid(parts, item)?.id ?? 'punch').power
+    const weakest = [...assembly.weaponUids].sort((a, b) => power(a) - power(b))[0]
+    return weakest ? catalog(partByUid(parts, weakest)?.id ?? 'punch').name : null
+  }
+  return old ? catalog(partByUid(parts, old)?.id ?? 'punch').name : null
+}
+
 export function dropBrokenWeapons<T extends Bench>(save: T): T {
   const broken = save.parts.filter((item) => item.durability <= 0 && catalog(item.id).kind === 'weapon').map((item) => item.uid)
   if (!broken.length) return save
